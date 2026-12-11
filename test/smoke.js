@@ -1,0 +1,133 @@
+// 우연톡 자동 시험: `npm test`
+// 서버를 임시 포트로 띄우고, 가상의 사용자들이 접속·대화·신고하는 과정을 확인합니다. 외부 패키지가 필요 없습니다.
+'use strict';
+const { spawn } = require('child_process');
+const http = require('http');
+const path = require('path');
+const assert = require('assert');
+
+const PORT = 4300 + Math.floor(Math.random() * 500);
+const BASE = `http://localhost:${PORT}`;
+let server;
+
+function post(act, body) {
+  return fetch(`${BASE}/api/${act}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let n = 0;
+const id = p => (p + String(++n).padStart(4, '0')).padEnd(20, 'x');
+
+// 실시간 수신 통로(SSE)에 붙어 받은 이벤트를 모아 두는 가상 사용자
+function user(name) {
+  const sid = id('s'), cid = id('c');
+  const u = { sid, cid, name, events: [], async join(tag) { return post('join', { sid, nick: name, tag, adult: true }); } };
+  u.wait = (ev, ms = 2000) => new Promise((ok, no) => {
+    const t0 = Date.now();
+    (function poll() {
+      const i = u.events.findIndex(e => e.event === ev);
+      if (i >= 0) return ok(u.events.splice(i, 1)[0].data);
+      if (Date.now() - t0 > ms) return no(new Error(`${name}: ${ev} 이벤트가 오지 않음`));
+      setTimeout(poll, 20);
+    })();
+  });
+  return new Promise(ok => {
+    http.get(`${BASE}/events?sid=${sid}&cid=${cid}`, res => {
+      u.close = () => res.destroy();
+      let buf = '';
+      res.on('data', d => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          const ev = /event: (.*)/.exec(block), data = /data: (.*)/.exec(block);
+          if (ev) u.events.push({ event: ev[1], data: data ? JSON.parse(data[1]) : null });
+        }
+      });
+      setTimeout(() => ok(u), 100);
+    });
+  });
+}
+
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+test('페이지와 검색용 파일이 열린다', async () => {
+  for (const p of ['/', '/terms', '/privacy', '/robots.txt', '/sitemap.xml', '/healthz', '/manifest.webmanifest', '/og.png', '/icon.png']) {
+    const r = await fetch(BASE + p);
+    assert.strictEqual(r.status, 200, p);
+  }
+  const html = await (await fetch(BASE + '/')).text();
+  assert.ok(!html.includes('%%'), '치환되지 않은 자리표시가 남아 있음');
+});
+
+test('운영자 화면은 비밀번호가 있어야 열린다', async () => {
+  assert.strictEqual((await fetch(BASE + '/admin')).status, 403);
+  assert.strictEqual((await fetch(BASE + '/admin?key=test-key')).status, 200);
+});
+
+test('두 사람이 연결되고, 연락처·욕설이 가려진다', async () => {
+  const a = await user('수달'), b = await user('고래');
+  await a.join('음악'); await b.join('음악');
+  const m = await a.wait('matched');
+  assert.strictEqual(m.nick, '고래');
+  const r = await post('send', { sid: a.sid, text: '내 번호 010-1234-5678 시발' });
+  assert.ok(r.ok);
+  const got = await b.wait('msg');
+  assert.ok(got.text.includes('[연락처 가림]') && !got.text.includes('시발'), got.text);
+  a.close(); b.close();
+});
+
+test('같은 말 세 번 연속은 막힌다', async () => {
+  const a = await user('a'), b = await user('b');
+  await a.join(); await b.join(); await a.wait('matched');
+  for (let i = 0; i < 2; i++) { assert.ok((await post('send', { sid: a.sid, text: 'ㅋㅋ' })).ok); await sleep(650); }
+  assert.strictEqual((await post('send', { sid: a.sid, text: 'ㅋㅋ' })).error, 'repeat');
+  a.close(); b.close();
+});
+
+test('대화 뒤 한 번만 평가할 수 있고, 다음 상대에게 매너가 보인다', async () => {
+  const a = await user('a'), b = await user('b');
+  await a.join(); await b.join(); await a.wait('matched');
+  await post('send', { sid: a.sid, text: '안녕' });
+  await post('leave', { sid: a.sid });
+  assert.ok((await post('rate', { sid: b.sid, good: true })).ok);
+  assert.strictEqual((await post('rate', { sid: b.sid, good: true })).error, 'nothing to rate');
+  b.close();
+  const c = await user('c');
+  await a.join(); await c.join();
+  const m = await c.wait('matched');
+  assert.strictEqual(m.manner.up, 1);
+  a.close(); c.close();
+});
+
+test('서로 다른 3명에게 신고받으면 24시간 정지된다', async () => {
+  const bad = await user('광고봇');
+  for (let i = 0; i < 3; i++) {
+    const r = await user('신고자' + i);
+    await bad.join(); await r.join(); await r.wait('matched');
+    await post('send', { sid: bad.sid, text: '광고' + i }); await sleep(650);
+    assert.ok((await post('report', { sid: r.sid, reason: '광고·스팸' })).ok);
+    r.close(); await sleep(100);
+  }
+  await bad.wait('suspended');
+  const j = await bad.join();
+  assert.strictEqual(j.error, 'suspended');
+  const list = await (await fetch(BASE + '/admin/reports?key=test-key')).json();
+  assert.ok(list.count >= 3);
+  bad.close();
+});
+
+(async () => {
+  server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT, ADMIN_KEY: 'test-key', KV_URL: '', RENDER: '', PORTONE_STORE_ID: '', REDIRECT_TO: '' }, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  await new Promise(ok => server.stdout.once('data', ok));
+  let fail = 0;
+  for (const [name, fn] of tests) {
+    try { await fn(); console.log('통과  ' + name); }
+    catch (e) { fail++; console.log('실패  ' + name + '\n      ' + e.message); }
+  }
+  server.kill();
+  console.log(fail ? `\n${fail}개 실패` : `\n모두 통과 (${tests.length}개)`);
+  process.exit(fail ? 1 : 0);
+})();

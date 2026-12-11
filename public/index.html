@@ -13,6 +13,12 @@
 <meta property="og:description" content="가입 없이 바로, 우연히 만난 누군가와 1:1로 이야기해요.">
 <meta property="og:url" content="%%SITE_URL%%/">
 <meta property="og:locale" content="ko_KR">
+<meta property="og:image" content="%%SITE_URL%%/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="theme-color" content="#ff5a3c">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff5a3c'/%3E%3Cpath d='M14 18h36a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6H30l-10 8v-8h-6a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z' fill='%23fff'/%3E%3C/svg%3E">
 %%VERIFY%%
@@ -114,12 +120,16 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .meet span:first-child{left:0;animation:l 2.4s ease-in-out infinite}
 @keyframes l{50%{transform:translateX(90px)}}@keyframes r{50%{transform:translateX(-90px)}}
 .wait p{color:var(--mute);margin:8px 0 22px}
+.wait .tip{font-size:14px;margin:-8px auto 18px;max-width:420px}
+.wait .tip:empty{display:none}
 </style>
   <section class="panel wait hide" id="wait">
     <div class="meet" aria-hidden="true"><span></span><span></span></div>
     <h2>대화 상대를 찾고 있어요</h2>
     <p id="waitInfo">잠시만 기다려 주세요</p>
-    <button class="ghost" id="cancel">그만 찾기</button>
+    <p class="tip hide" id="waitTip">지금은 접속한 사람이 적어요. 다른 탭을 봐도 괜찮아요. 연결되면 소리와 탭 제목으로 알려 드릴게요.</p>
+    <div class="row" style="justify-content:center"><button class="ghost" id="cancel">그만 찾기</button><button class="ghost" id="share" type="button">친구에게 알려주기</button></div>
+    <p class="tip" id="shareMsg" aria-live="polite"></p>
   </section>
 
 <style>
@@ -127,6 +137,8 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .bar{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .who{flex:1 1 140px}.who b{display:block;font-size:17px}.who small{color:var(--mute);font-size:13px}
 .bar button{min-height:40px;padding:0 12px;font-size:14px}
+.acts{display:flex;gap:6px;flex:0 1 auto}
+@media(max-width:560px){.acts{flex:1 1 100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.acts button{padding:0 4px}}
 .warnb{background:transparent;color:var(--coral);border:1px solid var(--coral)}
 .log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
 .m{max-width:78%;padding:9px 14px;border-radius:18px;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -141,17 +153,18 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .after button{flex:1 1 160px}
 .emo{display:flex;gap:4px;padding:6px 10px 0;overflow-x:auto}
 .emo button{min-height:40px;min-width:44px;padding:0 8px;background:var(--card);border:1px solid var(--line);font-size:20px;border-radius:10px}
-.rate{flex:1 1 100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:15px}
-.rate span{flex:1 1 140px}.rate button{flex:0 0 auto;min-height:40px}
+.rate{flex:1 1 100%;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;font-size:15px}
+.rate button{min-height:40px;padding:0 12px}
+@media(max-width:420px){.rate{grid-template-columns:1fr 1fr}.rate span{grid-column:1/-1}}
 .ad{margin-top:18px;min-height:90px}
 </style>
   <section class="panel chat hide" id="chat">
     <div class="bar">
       <div class="who"><b id="pNick">상대</b><small id="pTag"></small></div>
-      <button class="warnb" id="reportBtn">신고</button>
+      <div class="acts"><button class="warnb" id="reportBtn">신고</button>
       <button class="ghost" id="blockBtn">차단</button>
       <button class="ghost" id="nextBtn">다음 상대</button>
-      <button class="ghost" id="leaveBtn">나가기</button>
+      <button class="ghost" id="leaveBtn">나가기</button></div>
     </div>
     <div class="log" id="log" aria-live="polite"></div>
     <div class="typing" id="typing"></div>
@@ -213,6 +226,7 @@ async function api(act,data){
 function connect(){
   if(es)es.close();
   sid=uid();es=new EventSource('/events?sid='+sid+'&cid='+cid+(token?'&token='+encodeURIComponent(token):''));
+  es.addEventListener('suspended',()=>{end('여러 명에게 신고를 받아 대화가 종료됐어요.');$('noRoom').textContent='여러 명에게 신고를 받아 24시간 동안 이용이 멈췄어요.';$('noRoom').classList.remove('hide')});
   es.addEventListener('banned',()=>{st='gate';show();$('noRoom').textContent='운영 정책 위반으로 이용이 정지됐어요.';$('noRoom').classList.remove('hide')});
   es.onopen=()=>{up=true;$('dot').classList.add('on');$('noRoom').classList.add('hide');canStart()};
   es.onerror=()=>{
@@ -226,8 +240,9 @@ function connect(){
     const mn=d.manner||{},up=+mn.up||0,dn=+mn.down||0;
     $('pNick').textContent=pNick;$('pTag').textContent=(d.tag?'관심 주제: '+d.tag+' · ':'')+(up+dn?`매너 좋았어요 ${up} · 별로였어요 ${dn}`:'아직 매너 평가가 없어요');
     rateOK=false;$('rate').classList.add('hide');$('log').textContent='';$('typing').textContent='';
-    sys(`${pNick}님과 연결됐어요. 반갑게 인사해 보세요.`);show();$('msg').focus()});
-  es.addEventListener('msg',e=>{const d=JSON.parse(e.data);if(st==='chat'){add('them',String(d.text||''));$('typing').textContent=''}});
+    sys(`${pNick}님과 연결됐어요. 반갑게 인사해 보세요.`);show();
+    $('chat').scrollIntoView({block:'start',behavior:'smooth'});notify('대화 상대와 연결됐어요');$('msg').focus({preventScroll:true})});
+  es.addEventListener('msg',e=>{const d=JSON.parse(e.data);if(st==='chat'){add('them',String(d.text||''));$('typing').textContent='';notify('새 메시지')}});
   es.addEventListener('typing',e=>{const d=JSON.parse(e.data);$('typing').textContent=d.on&&st==='chat'?`${pNick}님이 입력 중…`:''});
   es.addEventListener('ended',e=>{const d=JSON.parse(e.data);end(String(d.reason||'대화가 끝났어요.'))});
 }
@@ -283,13 +298,19 @@ function show(){
   $('wait').classList.toggle('hide',st!=='wait');
   $('chat').classList.toggle('hide',st!=='chat'&&st!=='ended');
   $('sendForm').classList.toggle('hide',st!=='chat');
+  $('emo').classList.toggle('hide',st!=='chat');
   $('after').classList.toggle('hide',st!=='ended');
   for(const b of ['reportBtn','blockBtn','nextBtn','leaveBtn'])$(b).disabled=st!=='chat';
 }
+let waitT=0;
 async function startWait(){
-  st='wait';show();
+  st='wait';show();$('waitTip').classList.add('hide');$('shareMsg').textContent='';
+  clearTimeout(waitT);waitT=setTimeout(()=>{if(st==='wait')$('waitTip').classList.remove('hide')},20000);
+  unlockSound();
   const r=await api('join',{nick,tag,adult:true});
   if(r.error==='adult'&&iv){token='';try{localStorage.removeItem('uy-token')}catch(e){}st='gate';show();ivUI();ivErr('본인인증 기간이 끝났어요. 다시 인증해 주세요.');connect();return}
+  if(r.error==='suspended'){st='gate';show();$('noRoom').textContent=`여러 명에게 신고를 받아 이용이 잠시 멈췄어요. 약 ${+r.hours||24}시간 뒤에 다시 이용할 수 있어요.`;$('noRoom').classList.remove('hide');return}
+  if(r.error==='banned'){st='gate';show();$('noRoom').textContent='운영 정책 위반으로 이용이 정지됐어요.';$('noRoom').classList.remove('hide');return}
   if(r.error){st='gate';show();$('noRoom').classList.remove('hide')}
 }
 function add(who,txt){const d=document.createElement('div');d.className='m '+who;d.textContent=txt;$('log').append(d);$('log').scrollTop=$('log').scrollHeight}
@@ -305,6 +326,19 @@ async function rate(good){
   $('rate').querySelector('span').textContent='평가해 주셔서 고마워요.';$('rGood').classList.add('hide');$('rBad').classList.add('hide');
 }
 $('rGood').onclick=()=>rate(true);$('rBad').onclick=()=>rate(false);
+
+/* 다른 탭에 있을 때 알림: 탭 제목 + 짧은 소리 */
+const TITLE=document.title;let unread=0,actx=null;
+function unlockSound(){try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume()}catch(e){}}
+function beep(){try{if(!actx)return;const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.setValueAtTime(.0001,actx.currentTime);g.gain.exponentialRampToValueAtTime(.15,actx.currentTime+.02);g.gain.exponentialRampToValueAtTime(.0001,actx.currentTime+.25);o.connect(g).connect(actx.destination);o.start();o.stop(actx.currentTime+.26)}catch(e){}}
+function notify(what){if(!document.hidden)return;unread++;document.title=`(${unread}) ${what} - 우연톡`;beep()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){unread=0;document.title=TITLE}});
+$('share').onclick=async()=>{
+  const data={title:'우연톡',text:'가입 없이 바로 하는 익명 1:1 랜덤채팅',url:location.origin+'/'};
+  try{if(navigator.share){await navigator.share(data);return}}catch(e){if(e&&e.name==='AbortError')return}
+  try{await navigator.clipboard.writeText(data.url);$('shareMsg').textContent='주소를 복사했어요. 친구에게 붙여 넣어 보내 주세요.'}
+  catch(e){$('shareMsg').textContent='주소: '+data.url}
+};
 
 /* 빠른 이모티콘 */
 const EMO=['😀','😂','👍','❤️','😮','😢','🙏','👋'];
@@ -327,7 +361,10 @@ $('sendForm').onsubmit=async e=>{
   const now=Date.now();if(now-lastSend<650)return;lastSend=now;
   $('msg').value='';
   const r=await api('send',{text:txt});
-  if(r.ok)add('me',String(r.text));else if(r.error!=='slow')sys('메시지를 보내지 못했어요.');
+  if(r.ok)add('me',String(r.text));
+  else if(r.error==='repeat')sys('같은 말을 계속 보낼 수 없어요.');
+  else if(r.error==='flood')sys('메시지를 너무 빨리 보내고 있어요. 잠시 후 다시 보내 주세요.');
+  else if(r.error!=='slow')sys('메시지를 보내지 못했어요.');
 };
 $('msg').oninput=()=>{
   if(st!=='chat')return;
@@ -336,7 +373,8 @@ $('msg').oninput=()=>{
 };
 $('leaveBtn').onclick=()=>{api('leave');end('대화를 끝냈어요.')};
 $('nextBtn').onclick=async()=>{await api('leave');end('대화를 끝냈어요.');startWait()};
-$('blockBtn').onclick=()=>{api('block');end('차단했어요. 이 상대와는 다시 연결되지 않아요.')};
+$('blockBtn').onclick=()=>{api('block');end('차단했어요. 이 상대와는 다시 연결되지 않아요.');noRate()};
+function noRate(){rateOK=false;$('rate').classList.add('hide')}
 $('again').onclick=startWait;
 $('home').onclick=()=>{st='gate';show()};
 
@@ -347,7 +385,7 @@ $('rYes').onclick=async()=>{
   $('ov').classList.add('hide');if(st!=='chat')return;
   const i=+(document.querySelector('input[name=rr]:checked')||{}).value||0;
   const r=await api('report',{reason:REASONS[i]||'기타'});
-  end('신고했어요. 이 상대와는 다시 연결되지 않아요.');
+  end('신고했어요. 이 상대와는 다시 연결되지 않아요.');noRate();
   if(r.ok)sys('신고가 운영자에게 전달됐어요.');
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('ov').classList.add('hide')});

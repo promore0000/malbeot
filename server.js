@@ -25,6 +25,14 @@ const PAGES = require('./pages')({ SITE_URL, OPERATOR: process.env.OPERATOR_NAME
 const ROBOTS = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /events\n\nSitemap: ${SITE_URL}/sitemap.xml\n`;
 const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${SITE_URL}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n  <url><loc>${SITE_URL}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n</urlset>\n`;
 const store = createStore(process.env.KV_URL || '');
+// 아이콘·공유 미리보기 이미지와 홈 화면 추가용 정보
+const IMG = {};
+for (const f of ['og.png', 'icon.png', 'icon-192.png', 'apple-touch-icon.png']) IMG['/' + f] = fs.readFileSync(path.join(__dirname, 'public', 'img', f));
+const MANIFEST = JSON.stringify({
+  name: '우연톡 - 익명 1:1 랜덤채팅', short_name: '우연톡', lang: 'ko', start_url: '/', display: 'standalone',
+  background_color: '#ffffff', theme_color: '#ff5a3c', description: '가입 없이 바로, 우연히 만난 누군가와 1:1로 이야기해요',
+  icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }],
+});
 const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 
 // 휴대폰 본인인증 (포트원 V2). 세 값을 모두 넣으면 켜지고, 하나라도 없으면 지금처럼 체크박스로 확인합니다.
@@ -83,6 +91,7 @@ const users = new Map();
 // cid(브라우저 하나, 재접속해도 유지) → 차단한 cid 목록
 const blocks = new Map();
 const queue = []; // 대기 중인 sid
+const AUTO_BAN_REPORTS = 3;
 store.banned().then(l => l.forEach(c => banned.add(c)));
 let peakDay = '', peak = 0;
 const ipConns = new Map();
@@ -202,6 +211,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
     return res.end(INDEX);
   }
+  if (req.method === 'GET' && IMG[url.pathname]) {
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+    return res.end(IMG[url.pathname]);
+  }
+  if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') {
+    res.writeHead(200, { 'Content-Type': 'application/manifest+json; charset=utf-8' });
+    return res.end(MANIFEST);
+  }
   if (req.method === 'GET' && url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
   if (req.method === 'GET' && (url.pathname === '/terms' || url.pathname === '/privacy')) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
@@ -258,7 +275,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/admin/unban') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);
-    banned.delete(c); await store.unban(c);
+    banned.delete(c); await store.unban(c); await store.liftTempBan(c);
     res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end();
   }
 
@@ -300,6 +317,8 @@ const server = http.createServer(async (req, res) => {
 
   if (act === 'join') {
     if (banned.has(u.cid)) return json(res, 403, { error: 'banned' });
+    const left = await store.tempBanLeft(u.cid);
+    if (left > 0) return json(res, 403, { error: 'suspended', hours: Math.ceil(left / 3600) });
     if (IV_ON ? !u.verified : body.adult !== true) return json(res, 400, { error: 'adult' });
     endChat(u, '상대가 대화를 끝냈어요.');
     u.nick = clean(body.nick).slice(0, 12) || '익명';
@@ -320,6 +339,11 @@ const server = http.createServer(async (req, res) => {
     u.lastMsg = now;
     const text = clean(body.text);
     if (!text) return json(res, 400, { error: 'empty' });
+    // 도배 방지: 같은 말 3번 연속, 또는 1분에 30개 넘게
+    u.recent = (u.recent || []).filter(t => now - t < 60000); u.recent.push(now);
+    if (u.recent.length > 30) return json(res, 429, { error: 'flood' });
+    if (text === u.lastText && ++u.repeat >= 2) return json(res, 429, { error: 'repeat' });
+    if (text !== u.lastText) { u.lastText = text; u.repeat = 0; }
     u.pair.log.push({ from: u.nick, cid: u.cid, text, at: now });
     if (u.pair.log.length > 40) u.pair.log.shift();
     send(p, 'msg', { text });
@@ -333,8 +357,16 @@ const server = http.createServer(async (req, res) => {
     if (act === 'report') {
       const rep = { at: new Date().toISOString(), reason: clean(body.reason).slice(0, 30), reporter: { nick: u.nick, cid: u.cid, ip: u.ip }, target: { nick: p.nick, cid: p.cid, ip: p.ip }, log: u.pair.log.slice(-20) };
       store.addReport(rep); store.count(today(), 'reports');
+      // 24시간 안에 서로 다른 3명에게 신고받으면 24시간 자동 정지
+      store.reportedBy(p.cid, u.cid).then(n => {
+        if (n < AUTO_BAN_REPORTS) return;
+        store.tempBan(p.cid, 86400);
+        for (const x of users.values()) if (x.cid === p.cid) { endChat(x, '상대의 연결이 끊어졌어요.'); unqueue(x.sid); send(x, 'suspended', { hours: 24 }); }
+      });
     }
     endChat(u, '상대가 대화를 끝냈어요.');
+    u.rateFor = null;                          // 신고·차단한 쪽은 평가 화면을 띄우지 않음
+    if (act === 'report') store.rate(p.cid, false); // 신고는 '별로였어요'로 함께 기록
     return json(res, 200, { ok: true });
   }
   if (act === 'rate') {

@@ -1,9 +1,14 @@
 {
-  "name": "malbeot-random-chat",
+  "name": "wooyeontalk",
   "version": "0.1.0",
   "private": true,
-  "description": "우연톡 랜덤채팅 (외부 패키지 없음)",
+  "description": "우연톡 익명 1:1 랜덤채팅 (외부 패키지 없음)",
   "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" }
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
 }

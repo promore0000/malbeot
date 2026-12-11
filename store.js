@@ -102,6 +102,11 @@ class Memory {
     if (c === 'HGETALL') { const h = m.get(k) || {}; return Object.entries(h).flat().map(String); }
     if (c === 'PFADD') { const s = m.get(k) || new Set(); a.forEach(x => s.add(x)); m.set(k, s); return 1; }
     if (c === 'PFCOUNT') return (m.get(k) || new Set()).size;
+    if (c === 'SCARD') return (m.get(k) || new Set()).size;
+    if (c === 'SET') { const exI = a.findIndex(x => String(x).toUpperCase() === 'EX'); m.set(k, { v: String(a[0]), exp: exI >= 0 ? Date.now() + +a[exI + 1] * 1000 : 0 }); return 'OK'; }
+    if (c === 'GET') { const v = m.get(k); if (!v) return null; if (v.exp && v.exp < Date.now()) { m.delete(k); return null; } return v.v; }
+    if (c === 'TTL') { const v = m.get(k); return v && v.exp ? Math.max(0, Math.round((v.exp - Date.now()) / 1000)) : -2; }
+    if (c === 'DEL') { m.delete(k); return 1; }
     if (c === 'EXPIRE') return 1;
     return null;
   }
@@ -123,6 +128,11 @@ function createStore(url) {
     async setMax(day, field, v) { const k = 'uy:stats:' + day; const cur = hash(await run('HGETALL', k)); if (!(cur[field] >= v)) await run('HSET', k, field, v); },
     async visitor(day, cid) { const k = 'uy:uv:' + day; await run('PFADD', k, cid); run('EXPIRE', k, DAY_TTL); },
     async day(day) { const s = hash(await run('HGETALL', 'uy:stats:' + day)); s.visitors = Number(await run('PFCOUNT', 'uy:uv:' + day)) || 0; return s; },
+    // 서로 다른 사람에게 받은 신고 수 (최근 24시간)
+    async reportedBy(target, reporter) { const k = 'uy:rep:' + target; await run('SADD', k, reporter); await run('EXPIRE', k, 86400); return Number(await run('SCARD', k)) || 0; },
+    async tempBan(cid, sec) { await run('SET', 'uy:tban:' + cid, '1', 'EX', sec); },
+    async tempBanLeft(cid) { if (!(await run('GET', 'uy:tban:' + cid))) return 0; return Number(await run('TTL', 'uy:tban:' + cid)) || 0; },
+    async liftTempBan(cid) { await run('DEL', 'uy:tban:' + cid); },
     async rate(cid, good) { const k = 'uy:manner:' + cid; await run('HINCRBY', k, good ? 'up' : 'down', 1); run('EXPIRE', k, 180 * 86400); },
     async manner(cid) { const h = hash(await run('HGETALL', 'uy:manner:' + cid)); return { up: h.up || 0, down: h.down || 0 }; },
   };
