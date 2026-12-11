@@ -103,19 +103,12 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
   <div class="note warn hide" id="noRoom">서버와 연결이 끊어졌어요. 잠시 후 자동으로 다시 연결해요.</div>
 
   <section class="panel" id="gate">
-    <h2 id="gateT">프로필 설정</h2>
-    <p style="margin:0;color:var(--mute)" id="gateSub">설정 후에는 바꿀 수 없어요 · 이 브라우저에 30일 동안 저장돼요.</p>
+    <h2 id="gateT">대화를 시작해 볼까요</h2>
+    <p style="margin:0;color:var(--mute)" id="gateSub">닉네임과 주제만 고르면 바로 연결돼요.</p>
     <label class="lbl" for="nick">닉네임</label>
     <div class="row"><input type="text" id="nick" maxlength="12" autocomplete="off"><button class="ghost" id="reroll" type="button">다시 뽑기</button></div>
     <span class="lbl" id="tagLbl">이야기하고 싶은 주제</span>
     <div class="chips" id="tags" role="radiogroup" aria-labelledby="tagLbl"></div>
-    <div id="profBox">
-      <span class="lbl" id="ageLbl">연령대</span>
-      <div class="opts" id="ages" role="radiogroup" aria-labelledby="ageLbl"></div>
-      <span class="lbl" id="genLbl">성별</span>
-      <div class="opts" id="genders" role="radiogroup" aria-labelledby="genLbl"></div>
-    </div>
-    <p class="locked hide" id="profLocked"></p>
     <ul class="rules">
       <li>만 19세 이상만 이용할 수 있어요.</li>
       <li>전화번호, 카톡 아이디, 주소 같은 개인정보는 주고받지 마세요. 자동으로 가려져요.</li>
@@ -240,7 +233,7 @@ footer{border-top:1px solid var(--line);padding:18px max(4vw,14px);text-align:ce
   <h2 id="aboutT">우연톡은 어떤 랜덤채팅인가요?</h2>
   <dl>
     <div><dt>가입 없이 바로 시작</dt><dd>닉네임만 정하면 지금 접속해 있는 사람과 자동으로 1:1 익명채팅이 연결돼요. 앱 설치도 필요 없어요.</dd></div>
-    <div><dt>같은 관심사부터 연결</dt><dd>음악, 게임, 고민 상담, 영화·드라마, 공부·일 중 주제를 고르면 같은 주제를 고른 사람과 먼저 이어져요.</dd></div>
+    <div><dt>주제는 대화의 실마리</dt><dd>이야기하고 싶은 주제를 고르면 상대에게 표시돼요. 주제와 상관없이 지금 접속해 기다리는 사람과 바로 연결돼요.</dd></div>
     <div><dt>안전한 대화</dt><dd>전화번호, 링크, 메신저 아이디, 욕설은 자동으로 가려지고, 신고와 차단으로 불편한 상대와는 다시 만나지 않아요.</dd></div>
     <div><dt>이용 대상</dt><dd>우연톡은 만 19세 이상만 이용할 수 있어요.</dd></div>
   </dl>
@@ -295,29 +288,14 @@ $('nick').value=pick(ADJ)+' '+pick(ANI);
 $('reroll').onclick=()=>{$('nick').value=pick(ADJ)+' '+pick(ANI)};
 $('tags').innerHTML=TAGS.map((t,i)=>`<label><input type="radio" name="tag" value="${i}"${i?'':' checked'}>${t}</label>`).join('');
 $('tags').onchange=e=>{tag=TAGS[+e.target.value]||TAGS[0]};
-/* 프로필: 연령대·성별. 처음 정하면 이 브라우저에서 30일 동안 고정 */
-const AGES=['19~24세','25~34세','35~44세','45세 이상'],GENDERS=['남성','여성'];
-let prof=null,rcSite='',rcToken='',rcId=null;
-try{const p=JSON.parse(localStorage.getItem('uy-profile')||'null');if(p&&p.exp>Date.now()&&AGES.includes(p.age)&&GENDERS.includes(p.gender))prof=p}catch(e){}
-$('ages').innerHTML=AGES.map((a,i)=>`<label><input type="radio" name="age" value="${i}">${a}</label>`).join('');
-$('genders').innerHTML=GENDERS.map((g,i)=>`<label><input type="radio" name="gender" value="${i}">${g}</label>`).join('');
-const pick1=n=>{const x=document.querySelector(`input[name=${n}]:checked`);return x?+x.value:-1};
-function profUI(){
-  if(prof){
-    $('profBox').classList.add('hide');$('profLocked').classList.remove('hide');
-    $('profLocked').textContent=`내 프로필: ${prof.gender} · ${prof.age} (${Math.max(1,Math.ceil((prof.exp-Date.now())/864e5))}일 동안 유지돼요)`;
-    $('gateT').textContent='대화를 시작해 볼까요';$('gateSub').textContent='닉네임과 주제만 고르면 바로 연결돼요.';$('start').textContent='상대 찾기';
-  }
-}
-function saveProf(p){prof={age:p.age,gender:p.gender,exp:Date.now()+30*864e5};try{localStorage.setItem('uy-profile',JSON.stringify(prof))}catch(e){}profUI()}
-$('profBox').onchange=()=>canStart();$('agree2').onchange=()=>canStart();
+let rcSite='',rcToken='',rcId=null;
+$('agree2').onchange=()=>canStart();
 window.uyRcOk=t=>{rcToken=t;$('rcHint').textContent='보안 확인이 완료됐어요.';canStart()};
 window.uyRcExp=()=>{rcToken='';$('rcHint').textContent='보안 확인을 다시 해 주세요.';canStart()};
 window.uyRcLoad=()=>{try{rcId=grecaptcha.render('rcWidget',{sitekey:rcSite,callback:'uyRcOk','expired-callback':'uyRcExp',theme:matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'})}catch(e){}};
 function loadCaptcha(site){if(!site)return;rcSite=site;$('rcBox').classList.remove('hide');const sc=document.createElement('script');sc.src='https://www.google.com/recaptcha/api.js?onload=uyRcLoad&render=explicit&hl=ko';sc.async=true;document.head.append(sc)}
 const canStart=()=>{
-  const profOK=prof||(pick1('age')>=0&&pick1('gender')>=0);
-  $('start').disabled=!($('agree').checked&&$('agree2').checked&&profOK&&up&&(!iv||token)&&(!rcSite||rcToken));
+  $('start').disabled=!($('agree').checked&&$('agree2').checked&&up&&(!iv||token)&&(!rcSite||rcToken));
 };
 
 /* 휴대폰 본인인증 (서버에 포트원 키가 있을 때만 켜짐) */
@@ -357,7 +335,7 @@ async function boot(){
   ivUI();connect();
 }
 $('agree').onchange=canStart;
-$('start').onclick=()=>{nick=$('nick').value.trim().slice(0,12)||pick(ADJ)+' '+pick(ANI);startWait()};profUI();
+$('start').onclick=()=>{nick=$('nick').value.trim().slice(0,12)||pick(ADJ)+' '+pick(ANI);startWait()};
 $('cancel').onclick=()=>{api('cancel');st='gate';show()};
 
 function show(){
@@ -375,11 +353,8 @@ async function startWait(){
   st='wait';show();$('waitTip').classList.add('hide');$('shareMsg').textContent='';
   clearTimeout(waitT);waitT=setTimeout(()=>{if(st==='wait')$('waitTip').classList.remove('hide')},20000);
   unlockSound();
-  const want=prof||{age:AGES[pick1('age')],gender:GENDERS[pick1('gender')]};
-  const r=await api('join',{nick,tag,adult:true,terms:true,age:want.age,gender:want.gender,captcha:rcToken});
-  if(r.ok&&r.profile&&r.profile.age)saveProf(r.profile);
+  const r=await api('join',{nick,tag,adult:true,terms:true,captcha:rcToken});
   if(r.error==='captcha'){st='gate';show();rcToken='';try{grecaptcha.reset(rcId)}catch(e){}$('rcHint').textContent='보안 확인이 만료됐어요. 다시 해 주세요.';canStart();return}
-  if(r.error==='profile'){st='gate';show();$('noRoom').textContent='연령대와 성별을 골라 주세요.';$('noRoom').classList.remove('hide');return}
   if(r.error==='adult'&&iv){token='';try{localStorage.removeItem('uy-token')}catch(e){}st='gate';show();ivUI();ivErr('본인인증 기간이 끝났어요. 다시 인증해 주세요.');connect();return}
   if(r.error==='suspended'){st='gate';show();$('noRoom').textContent=`여러 명에게 신고를 받아 이용이 잠시 멈췄어요. 약 ${+r.hours||24}시간 뒤에 다시 이용할 수 있어요.`;$('noRoom').classList.remove('hide');return}
   if(r.error==='banned'){st='gate';show();$('noRoom').textContent='운영 정책 위반으로 이용이 정지됐어요.';$('noRoom').classList.remove('hide');return}

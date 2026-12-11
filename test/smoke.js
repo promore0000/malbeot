@@ -20,7 +20,7 @@ const id = p => (p + String(++n).padStart(4, '0')).padEnd(20, 'x');
 // 실시간 수신 통로(SSE)에 붙어 받은 이벤트를 모아 두는 가상 사용자
 function user(name) {
   const sid = id('s'), cid = id('c');
-  const u = { sid, cid, name, events: [], async join(tag, prof = {}) { return post('join', { sid, nick: name, tag, adult: true, terms: true, age: '25~34세', gender: '여성', ...prof }); } };
+  const u = { sid, cid, name, events: [], async join(tag, extra = {}) { return post('join', { sid, nick: name, tag, adult: true, terms: true, ...extra }); } };
   u.wait = (ev, ms = 2000) => new Promise((ok, no) => {
     const t0 = Date.now();
     (function poll() {
@@ -193,19 +193,15 @@ test('운영자가 진행 중 대화와 전송된 사진을 볼 수 있다', asy
   a.close(); b.close();
 });
 
-test('연령대·성별이 상대에게 보이고, 처음 정한 프로필은 바뀌지 않는다', async () => {
+test('연령대·성별 없이 바로 시작되고, 동의 없이는 막힌다', async () => {
   const a = await user('프로필a'), b = await user('프로필b');
-  assert.strictEqual((await post('join', { sid: a.sid, nick: 'x', adult: true, terms: true })).error, 'profile');
-  assert.strictEqual((await post('join', { sid: a.sid, nick: 'x', adult: true, age: '25~34세', gender: '남성' })).error, 'terms');
-  assert.strictEqual((await post('join', { sid: a.sid, nick: 'x', adult: true, terms: true, age: '14세', gender: '남성' })).error, 'profile');
-  const j = await a.join(undefined, { age: '19~24세', gender: '남성' });
-  assert.deepStrictEqual(j.profile, { age: '19~24세', gender: '남성' });
-  await b.join(undefined, { age: '35~44세', gender: '여성' });
+  assert.strictEqual((await post('join', { sid: a.sid, nick: 'x', adult: true })).error, 'terms');
+  const j = await a.join();
+  assert.strictEqual(j.ok, true);
+  assert.strictEqual(j.profile, undefined, '프로필 정보가 응답에 남으면 안 됨');
+  await b.join();
   const m = await b.wait('matched');
-  assert.strictEqual(m.gender, '남성'); assert.strictEqual(m.age, '19~24세');
-  await post('leave', { sid: a.sid });
-  const again = await a.join(undefined, { age: '45세 이상', gender: '여성' });
-  assert.deepStrictEqual(again.profile, { age: '19~24세', gender: '남성' }, '프로필이 바뀌면 안 됨');
+  assert.strictEqual(m.gender, undefined); assert.strictEqual(m.age, undefined);
   a.close(); b.close();
 });
 

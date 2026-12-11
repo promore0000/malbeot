@@ -219,8 +219,7 @@ function match() {
       const b = users.get(queue[j]);
       if (!b || b.cid === a.cid || isBlocked(a, b)) continue;
       if (a.last === b.cid && b.last === a.cid) continue; // 방금 대화한 상대는 건너뜀
-      if (best < 0) best = j;
-      if (b.tag === a.tag) { best = j; break; }        // 같은 주제를 먼저
+      best = j; break;        // 주제와 상관없이 먼저 기다린 사람과 연결
     }
     if (best < 0) continue;
     const b = users.get(queue[best]);
@@ -232,10 +231,10 @@ function match() {
     a.rateFor = b.rateFor = null;
     a.photoOn = b.photoOn = false; a.photos = b.photos = 0; a.lastPhoto = b.lastPhoto = 0;
     store.count(today(), 'matches');
-    if (MON_ON) convos.set(pairId, { id: pairId, a: { cid: a.cid, nick: a.nick, gender: a.gender, age: a.age }, b: { cid: b.cid, nick: b.nick, gender: b.gender, age: b.age }, tag: a.tag, at: Date.now(), msgs: [], ended: false });
+    if (MON_ON) convos.set(pairId, { id: pairId, a: { cid: a.cid, nick: a.nick }, b: { cid: b.cid, nick: b.nick }, tag: a.tag, at: Date.now(), msgs: [], ended: false });
     Promise.all([store.manner(a.cid), store.manner(b.cid)]).then(([ma, mb]) => {
-      send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb, gender: b.gender, age: b.age });
-      send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma, gender: a.gender, age: a.age });
+      send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb });
+      send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma });
     });
   }
 }
@@ -369,7 +368,7 @@ const server = http.createServer(async (req, res) => {
   // 본인인증 설정 (브라우저에 공개해도 되는 값만)
   if (req.method === 'GET' && url.pathname === '/config') {
     const base = IV_ON ? { iv: true, storeId: PO_STORE, channelKey: PO_CHANNEL } : { iv: false };
-    return json(res, 200, { ...base, recaptcha: RC_ON ? RC_SITE : '', ages: AGES, genders: GENDERS });
+    return json(res, 200, { ...base, recaptcha: RC_ON ? RC_SITE : '' });
   }
 
   // 운영자: 전송된 사진 원본 보기 (메모리에 남아 있는 동안)
@@ -486,21 +485,13 @@ const server = http.createServer(async (req, res) => {
       if (!(await checkCaptcha(body.captcha, u.ip))) return json(res, 400, { error: 'captcha' });
       u.human = true;
     }
-    // 프로필: 처음 정한 값을 30일 동안 고정
-    let prof = await store.getProfile(u.cid);
-    if (!prof || !AGES.includes(prof.age) || !GENDERS.includes(prof.gender)) {
-      if (!AGES.includes(body.age) || !GENDERS.includes(body.gender)) return json(res, 400, { error: 'profile' });
-      prof = { age: body.age, gender: body.gender, at: Date.now() };
-      await store.setProfile(u.cid, prof);
-    }
-    u.age = prof.age; u.gender = prof.gender;
     endChat(u, '상대가 대화를 끝냈어요.');
     u.nick = clean(body.nick).slice(0, 12) || '익명';
     u.tag = TAGS.includes(body.tag) ? body.tag : TAGS[0];
     u.state = 'wait';
     unqueue(u.sid); queue.push(u.sid);
     match(); stats();
-    return json(res, 200, { ok: true, profile: { age: u.age, gender: u.gender } });
+    return json(res, 200, { ok: true });
   }
   if (act === 'cancel') { unqueue(u.sid); u.state = 'idle'; return json(res, 200, { ok: true }); }
   if (act === 'leave') { endChat(u, '상대가 대화를 끝냈어요.'); return json(res, 200, { ok: true }); }
