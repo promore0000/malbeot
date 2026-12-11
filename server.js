@@ -289,6 +289,23 @@ const server = http.createServer(async (req, res) => {
     }
     res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) + (url.pathname === '/admin/words' ? '#words' : '#reports') }); return res.end();
   }
+  // 백업 받기 / 복원하기
+  if (url.pathname === '/admin/backup' || url.pathname === '/admin/restore') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (req.method === 'GET' && url.pathname === '/admin/backup') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="wooyeontalk-backup-${today()}.json"`, 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify(await store.exportAll()));
+    }
+    if (req.method === 'POST' && url.pathname === '/admin/restore') {
+      let s = '';
+      try {
+        await new Promise((ok, no) => { req.on('data', c => { s += c; if (s.length > 5e6) { no(new Error('big')); req.destroy(); } }); req.on('end', ok); });
+        const d = JSON.parse(s); const r = await store.importAll(d);
+        (await store.banned()).forEach(c => banned.add(c)); (await store.words()).forEach(w => extraBad.add(w));
+        return json(res, 200, { ok: true, ...r });
+      } catch (e) { return json(res, 400, { error: 'bad file' }); }
+    }
+  }
   if (req.method === 'GET' && url.pathname === '/admin/unban') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);

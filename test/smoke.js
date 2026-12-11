@@ -134,6 +134,20 @@ test('운영자가 추가한 금지어가 바로 가려지고, 신고를 확인�
   a.close(); b.close();
 });
 
+test('백업 파일을 받고 다시 올릴 수 있다', async () => {
+  const r = await fetch(BASE + '/admin/backup?key=test-key');
+  assert.strictEqual(r.status, 200);
+  const d = await r.json();
+  assert.ok(Array.isArray(d.reports) && Array.isArray(d.banned));
+  d.reports.push({ id: 'restore-test', at: '2026-01-01T00:00:00Z', reason: '복원 시험', target: { cid: 'x' }, reporter: {}, log: [] });
+  d.banned.push('restore-ban');
+  const back = await (await fetch(BASE + '/admin/restore?key=test-key', { method: 'POST', body: JSON.stringify(d) })).json();
+  assert.ok(back.ok && back.reports === 1, JSON.stringify(back));
+  const after = await (await fetch(BASE + '/admin/backup?key=test-key')).json();
+  assert.ok(after.banned.includes('restore-ban') && after.reports.some(x => x.id === 'restore-test'));
+  assert.strictEqual((await fetch(BASE + '/admin/backup')).status, 403);
+});
+
 (async () => {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT, ADMIN_KEY: 'test-key', KV_URL: '', RENDER: '', PORTONE_STORE_ID: '', REDIRECT_TO: '' }, stdio: ['ignore', 'pipe', 'inherit'],

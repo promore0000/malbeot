@@ -96,5 +96,12 @@ module.exports.admin = function admin({ esc, days, reps, bans, k, online, waitin
 <form class="wf" action="/admin/words" method="get"><input type="hidden" name="key" value="${esc(decodeURIComponent(k))}"><input name="add" maxlength="20" placeholder="추가할 단어" required aria-label="추가할 금지어"><button class="btn" type="submit">추가</button></form>
 <div class="chips">${extraWords.map(w => `<span class="chip">${esc(w)} <a href="/admin/words?key=${k}&del=${encodeURIComponent(w)}" aria-label="${esc(w)} 삭제">삭제</a></span>`).join('') || '<span class="mute">추가한 금지어가 없어요.</span>'}</div>
 <p class="mute">기본 금지어: ${baseWords.map(esc).join(', ')}</p>
+<h2 id="backup">백업</h2>
+<p class="mute">무료 저장소는 드물게 다시 시작되면 기록이 사라질 수 있어요. 가끔 백업 파일을 받아 두세요. 신고·이용정지·금지어·확인 표시가 들어가요.</p>
+<div class="wf"><a class="btn" href="/admin/backup?key=${k}">백업 파일 받기</a>
+<label class="btn ghost" style="cursor:pointer">백업 파일로 복원<input type="file" id="rf" accept="application/json,.json" hidden></label></div>
+<p class="mute" id="rmsg" aria-live="polite"></p>
+<script>document.getElementById('rf').onchange=async e=>{const f=e.target.files[0];if(!f)return;const m=document.getElementById('rmsg');m.textContent='복원하는 중…';
+try{const r=await (await fetch('/admin/restore?key=${k}',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()})).json();m.textContent=r.ok?'복원했어요. 신고 '+(+r.reports||0)+'건을 되살렸어요. 새로고침하면 반영돼요.':'복원하지 못했어요. 우연톡 백업 파일이 맞는지 확인해 주세요.'}catch(err){m.textContent='복원하지 못했어요.'}}</script>
 </main></body></html>`;
 };

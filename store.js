@@ -119,6 +119,19 @@ function createStore(url) {
   const DAY_TTL = 400 * 86400;
   return {
     kind: url ? 'kv' : 'memory',
+    // 백업: 신고·이용정지·금지어·확인 표시 (통계와 매너 평가는 제외)
+    async exportAll() { return { v: 1, at: new Date().toISOString(), reports: await this.reports(1000), banned: await this.banned(), words: await this.words(), handled: await this.handled() }; },
+    async importAll(d) {
+      const have = new Set((await this.reports(1000)).map(r => r.id || r.at));
+      const add = (Array.isArray(d.reports) ? d.reports : []).filter(r => r && typeof r === 'object' && !have.has(r.id || r.at)).reverse();
+      for (const r of add) await run('LPUSH', 'uy:reports', JSON.stringify(r));
+      await run('LTRIM', 'uy:reports', 0, 999);
+      const str = a => (Array.isArray(a) ? a : []).filter(x => typeof x === 'string' && x.length <= 80);
+      for (const c of str(d.banned)) await run('SADD', 'uy:banned', c);
+      for (const w of str(d.words)) await run('SADD', 'uy:words', w);
+      for (const h of str(d.handled)) await run('SADD', 'uy:handled', h);
+      return { reports: add.length };
+    },
     async words() { return (await run('SMEMBERS', 'uy:words')) || []; },
     async addWord(w) { await run('SADD', 'uy:words', w); },
     async delWord(w) { await run('SREM', 'uy:words', w); },
