@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || '';          // 신고 열람용 비밀번호 (꼭 설정하세요)
 const REPORT_FILE = process.env.REPORT_FILE || path.join(__dirname, 'reports.jsonl');
-const SITE_URL = (process.env.SITE_URL || 'https://malbeot-hs93.onrender.com').replace(/\/+$/, '');
+const SITE_URL = (process.env.SITE_URL || 'https://wooyeontalk.onrender.com').replace(/\/+$/, '');
 // 구글 Search Console 소유권 확인 코드 (HTML 태그 방식의 content 값만)
 const VERIFY = (process.env.GOOGLE_SITE_VERIFICATION || '').replace(/[^A-Za-z0-9_\-]/g, '');
 const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
@@ -155,8 +155,15 @@ function json(res, code, obj) {
   res.end(JSON.stringify(obj));
 }
 
+// 예전 주소로 운영할 때: REDIRECT_TO에 새 주소를 넣으면 모든 접속을 새 주소로 넘깁니다
+const REDIRECT_TO = (process.env.REDIRECT_TO || '').replace(/\/+$/, '');
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (REDIRECT_TO && /^https:\/\//.test(REDIRECT_TO)) {
+    res.writeHead(301, { Location: REDIRECT_TO + url.pathname + url.search });
+    return res.end();
+  }
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
   if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
