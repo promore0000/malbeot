@@ -75,10 +75,13 @@ class Redis {
   cmd(...args) {
     return new Promise((ok, no) => {
       const q = { ok, no, raw: encode(args) };
-      if (!this.up) return no(new Error('not connected'));
-      this.queue.push(q);
-      this.sock.write(q.raw);
-      setTimeout(() => { if (this.queue.includes(q)) this.sock.destroy(); }, 5000);
+      this.queue.push(q);                     // 연결 전이면 연결되는 순간 보냅니다
+      if (this.up) this.sock.write(q.raw);
+      setTimeout(() => {
+        if (!this.queue.includes(q)) return;
+        if (this.up) this.sock.destroy();      // 응답이 멈춘 연결은 끊고 다시 연결
+        else { this.queue.splice(this.queue.indexOf(q), 1); no(new Error('not connected')); }
+      }, 5000);
     });
   }
 }
