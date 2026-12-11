@@ -69,6 +69,10 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .chips label:has(input:checked){background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .rules{margin:20px 0 0;padding:14px 16px 14px 34px;border-radius:14px;background:var(--bg);border:1px solid var(--line);font-size:14.5px}
 .rules li{margin:3px 0}
+.iv{margin:16px 0 0;padding:14px 16px;border-radius:14px;border:1px dashed var(--coral);background:var(--bg)}
+.iv p{margin:8px 0 0;font-size:14px;color:var(--mute)}
+.iv.ok{border-style:solid;border-color:#1fbf6b}
+.ivbtn{background:var(--ink);color:var(--bg)}
 .agree{display:flex;gap:10px;align-items:flex-start;margin:16px 0 20px;font-size:15px;cursor:pointer;border-radius:8px}
 .agree input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--coral);flex:none}
 .go{background:var(--coral);color:#fff;width:100%;min-height:54px;font-size:18px}
@@ -90,7 +94,11 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
       <li>욕설, 음란한 대화, 만남 유도, 혐오 표현은 금지예요.</li>
       <li>대화 내용은 저장되지 않아요. 신고할 때만 최근 대화가 운영자에게 전달돼요.</li>
     </ul>
-    <label class="agree"><input type="checkbox" id="agree"><span>만 19세 이상이며 위 이용 규칙에 동의합니다.</span></label>
+    <div class="iv hide" id="ivBox">
+      <button class="ivbtn" id="ivBtn" type="button">휴대폰 본인인증</button>
+      <p id="ivMsg">만 19세 이상인지 확인하기 위해 휴대폰 본인인증이 필요해요. 한 번 인증하면 30일 동안 다시 하지 않아도 돼요.</p>
+    </div>
+    <label class="agree"><input type="checkbox" id="agree"><span id="agreeTxt">만 19세 이상이며 위 이용 규칙에 동의합니다.</span></label>
     <button class="go" id="start" disabled>상대 찾기</button>
   </section>
 
@@ -194,7 +202,8 @@ async function api(act,data){
 }
 function connect(){
   if(es)es.close();
-  sid=uid();es=new EventSource('/events?sid='+sid+'&cid='+cid);
+  sid=uid();es=new EventSource('/events?sid='+sid+'&cid='+cid+(token?'&token='+encodeURIComponent(token):''));
+  es.addEventListener('banned',()=>{st='gate';show();$('noRoom').textContent='운영 정책 위반으로 이용이 정지됐어요.';$('noRoom').classList.remove('hide')});
   es.onopen=()=>{up=true;$('dot').classList.add('on');$('noRoom').classList.add('hide');canStart()};
   es.onerror=()=>{
     up=false;$('dot').classList.remove('on');$('noRoom').classList.remove('hide');canStart();
@@ -215,7 +224,44 @@ $('nick').value=pick(ADJ)+' '+pick(ANI);
 $('reroll').onclick=()=>{$('nick').value=pick(ADJ)+' '+pick(ANI)};
 $('tags').innerHTML=TAGS.map((t,i)=>`<label><input type="radio" name="tag" value="${i}"${i?'':' checked'}>${t}</label>`).join('');
 $('tags').onchange=e=>{tag=TAGS[+e.target.value]||TAGS[0]};
-const canStart=()=>{$('start').disabled=!($('agree').checked&&up)};
+const canStart=()=>{$('start').disabled=!($('agree').checked&&up&&(!iv||token))};
+
+/* 휴대폰 본인인증 (서버에 포트원 키가 있을 때만 켜짐) */
+let iv=null,token='';
+try{const t=JSON.parse(localStorage.getItem('uy-token')||'null');if(t&&t.exp>Date.now())token=t.t}catch(e){}
+function ivUI(){
+  if(!iv)return;
+  $('ivBox').classList.remove('hide');$('agreeTxt').textContent='위 이용 규칙에 동의합니다.';
+  $('ivBox').classList.toggle('ok',!!token);$('ivBtn').classList.toggle('hide',!!token);
+  if(token)$('ivMsg').textContent='본인인증을 마쳤어요. 바로 상대를 찾을 수 있어요.';
+  canStart();
+}
+function ivErr(m){$('ivMsg').textContent=m;$('ivBtn').disabled=false}
+async function finishVerify(id){
+  $('ivMsg').textContent='인증 결과를 확인하고 있어요…';
+  let r={};try{r=await (await fetch('/api/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identityVerificationId:id})})).json()}catch(e){}
+  if(r.token){token=r.token;try{localStorage.setItem('uy-token',JSON.stringify({t:token,exp:Date.now()+(r.days||30)*864e5-36e5}))}catch(e){}ivUI();connect();return}
+  ivErr(r.error==='minor'?'만 19세 이상만 이용할 수 있어요.':r.error==='banned'?'운영 정책 위반으로 이용이 정지된 분이에요.':'본인인증을 확인하지 못했어요. 다시 시도해 주세요.');
+}
+$('ivBtn').onclick=async()=>{
+  if(!window.PortOne)return ivErr('인증 모듈을 불러오는 중이에요. 잠시 후 다시 눌러 주세요.');
+  $('ivBtn').disabled=true;
+  const id='iv-'+uid();
+  try{
+    const r=await PortOne.requestIdentityVerification({storeId:iv.storeId,channelKey:iv.channelKey,identityVerificationId:id,redirectUrl:location.origin+'/'});
+    if(r&&r.code)return ivErr(r.message?String(r.message):'본인인증이 취소됐어요.');
+    await finishVerify(id);
+  }catch(e){ivErr('본인인증 창을 열지 못했어요. 다시 시도해 주세요.')}
+};
+async function boot(){
+  try{const c=await (await fetch('/config')).json();if(c.iv)iv=c}catch(e){}
+  if(iv){
+    const sc=document.createElement('script');sc.src='https://cdn.portone.io/v2/browser-sdk.js';document.head.append(sc);
+    const q=new URLSearchParams(location.search),back=q.get('identityVerificationId');
+    if(back){history.replaceState(null,'',location.pathname);if(q.get('code'))ivErr('본인인증이 취소됐어요.');else await finishVerify(back)}
+  }else token='';
+  ivUI();connect();
+}
 $('agree').onchange=canStart;
 $('start').onclick=()=>{nick=$('nick').value.trim().slice(0,12)||pick(ADJ)+' '+pick(ANI);startWait()};
 $('cancel').onclick=()=>{api('cancel');st='gate';show()};
@@ -231,6 +277,7 @@ function show(){
 async function startWait(){
   st='wait';show();
   const r=await api('join',{nick,tag,adult:true});
+  if(r.error==='adult'&&iv){token='';try{localStorage.removeItem('uy-token')}catch(e){}st='gate';show();ivUI();ivErr('본인인증 기간이 끝났어요. 다시 인증해 주세요.');connect();return}
   if(r.error){st='gate';show();$('noRoom').classList.remove('hide')}
 }
 function add(who,txt){const d=document.createElement('div');d.className='m '+who;d.textContent=txt;$('log').append(d);$('log').scrollTop=$('log').scrollHeight}
@@ -269,7 +316,7 @@ $('rYes').onclick=async()=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('ov').classList.add('hide')});
 window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/leave',new Blob([JSON.stringify({sid})],{type:'application/json'}))}catch(e){}});
 
-show();connect();
+show();boot();
 }
 </script>
 </body>

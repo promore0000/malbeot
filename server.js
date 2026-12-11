@@ -18,6 +18,54 @@ const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf
 const ROBOTS = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /events\n\nSitemap: ${SITE_URL}/sitemap.xml\n`;
 const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`;
 
+// 휴대폰 본인인증 (포트원 V2). 세 값을 모두 넣으면 켜지고, 하나라도 없으면 지금처럼 체크박스로 확인합니다.
+const PO_STORE = process.env.PORTONE_STORE_ID || '';
+const PO_CHANNEL = process.env.PORTONE_CHANNEL_KEY || '';
+const PO_SECRET = process.env.PORTONE_API_SECRET || '';
+const PO_BASE = process.env.PORTONE_API_BASE || 'https://api.portone.io';
+const IV_ON = !!(PO_STORE && PO_CHANNEL && PO_SECRET);
+const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const TOKEN_DAYS = 30;
+const usedIv = new Set();          // 한 번 쓴 본인인증 번호는 다시 못 씀
+const banned = new Set();          // 운영자가 이용 정지한 사람 (서버 재시작 시 초기화)
+
+const b64 = s => Buffer.from(s).toString('base64url');
+const sign = s => crypto.createHmac('sha256', TOKEN_SECRET).update(s).digest('base64url');
+function makeToken(uid) {
+  const body = b64(JSON.stringify({ u: uid, exp: Date.now() + TOKEN_DAYS * 864e5 }));
+  return body + '.' + sign(body);
+}
+function readToken(t) {
+  if (typeof t !== 'string' || t.length > 400) return null;
+  const [body, sig] = t.split('.');
+  if (!body || !sig) return null;
+  const a = Buffer.from(sign(body)), b = Buffer.from(sig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try { const p = JSON.parse(Buffer.from(body, 'base64url').toString()); return p.exp > Date.now() && typeof p.u === 'string' ? p : null; }
+  catch (e) { return null; }
+}
+// 청소년보호법 기준: 그해 19세가 되는 사람부터 이용 가능 (연 나이)
+function adultByYear(birthDate) {
+  const m = /^(\d{4})-\d{2}-\d{2}$/.exec(String(birthDate || ''));
+  if (!m) return false;
+  const yearKST = new Date(Date.now() + 9 * 3600e3).getUTCFullYear();
+  return yearKST - Number(m[1]) >= 19;
+}
+async function checkIdentity(id) {
+  const r = await fetch(PO_BASE + '/identity-verifications/' + encodeURIComponent(id), {
+    headers: { Authorization: 'PortOne ' + PO_SECRET },
+  });
+  if (!r.ok) return { error: 'lookup' };
+  const iv = await r.json();
+  if (iv.status !== 'VERIFIED' || !iv.verifiedCustomer) return { error: 'not_verified' };
+  const c = iv.verifiedCustomer;
+  if (!adultByYear(c.birthDate)) return { error: 'minor' };
+  const key = c.ci || c.di || '';
+  if (!key) return { error: 'no_ci' };
+  const uid = crypto.createHmac('sha256', TOKEN_SECRET + ':uid').update(key).digest('hex').slice(0, 32);
+  return { uid };
+}
+
 const TAGS = ['아무 얘기', '음악', '게임', '고민 상담', '영화·드라마', '공부·일'];
 const BAD = ['씨발', '시발', 'ㅅㅂ', '병신', 'ㅂㅅ', '좆', '개새', '지랄', '섹스', '몸캠', '조건만남', '야동', '죽어'];
 
@@ -126,13 +174,17 @@ const server = http.createServer(async (req, res) => {
 
   // 실시간 수신 통로
   if (req.method === 'GET' && url.pathname === '/events') {
-    const sid = url.searchParams.get('sid'), cid = url.searchParams.get('cid');
+    const sid = url.searchParams.get('sid');
+    let cid = url.searchParams.get('cid');
     if (!okId(sid) || !okId(cid) || users.has(sid)) return json(res, 400, { error: 'bad id' });
+    // 본인인증을 마친 사람은 사람 단위로 차단·이용정지가 걸리도록 인증 아이디를 씁니다
+    const tok = IV_ON ? readToken(url.searchParams.get('token')) : null;
+    if (tok) cid = 'v-' + tok.u;
     if ((ipConns.get(ip) || 0) >= 6) return json(res, 429, { error: 'too many' });
     ipConns.set(ip, (ipConns.get(ip) || 0) + 1);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 3000\n\n');
-    const u = { sid, cid, ip, res, state: 'idle', partner: null, pair: null, nick: '', tag: TAGS[0], lastMsg: 0, last: null };
+    const u = { sid, cid, ip, res, verified: !!tok, state: 'idle', partner: null, pair: null, nick: '', tag: TAGS[0], lastMsg: 0, last: null };
     users.set(sid, u);
     send(u, 'stats', { online: users.size, waiting: queue.length });
     req.on('close', () => {
@@ -141,6 +193,21 @@ const server = http.createServer(async (req, res) => {
       ipConns.set(ip, Math.max(0, (ipConns.get(ip) || 1) - 1));
     });
     return;
+  }
+
+  // 본인인증 설정 (브라우저에 공개해도 되는 값만)
+  if (req.method === 'GET' && url.pathname === '/config') {
+    return json(res, 200, IV_ON ? { iv: true, storeId: PO_STORE, channelKey: PO_CHANNEL } : { iv: false });
+  }
+
+  // 운영자 이용정지: /admin/ban?key=비밀번호&cid=신고목록의cid
+  if (req.method === 'GET' && url.pathname === '/admin/ban') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    const c = String(url.searchParams.get('cid') || '').slice(0, 80);
+    if (!c) return json(res, 400, { error: 'cid' });
+    banned.add(c);
+    for (const x of users.values()) if (x.cid === c) { endChat(x, '상대의 연결이 끊어졌어요.'); unqueue(x.sid); send(x, 'banned', {}); }
+    return json(res, 200, { ok: true, banned: banned.size });
   }
 
   // 운영자 신고 열람: /admin/reports?key=비밀번호
@@ -152,6 +219,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+
+  // 휴대폰 본인인증 결과 확인 → 30일짜리 이용권(token) 발급
+  if (url.pathname === '/api/verify') {
+    if (!IV_ON) return json(res, 400, { error: 'off' });
+    let b; try { b = await readBody(req); } catch (e) { return json(res, 400, { error: 'bad body' }); }
+    const id = String(b.identityVerificationId || '');
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(id) || usedIv.has(id)) return json(res, 400, { error: 'bad id' });
+    let r; try { r = await checkIdentity(id); } catch (e) { r = { error: 'lookup' }; }
+    if (r.error) return json(res, r.error === 'minor' ? 403 : 400, { error: r.error });
+    usedIv.add(id);
+    if (banned.has('v-' + r.uid)) return json(res, 403, { error: 'banned' });
+    return json(res, 200, { token: makeToken(r.uid), days: TOKEN_DAYS });
+  }
   let body;
   try { body = await readBody(req); } catch (e) { return json(res, 400, { error: 'bad body' }); }
   const u = users.get(body.sid);
@@ -159,8 +239,8 @@ const server = http.createServer(async (req, res) => {
   const act = url.pathname.slice(5);
 
   if (act === 'join') {
-    // TODO 정식 운영 전: 여기서 휴대폰 본인인증(PASS·NICE 등) 결과를 확인해 만 19세 이상만 통과시키세요.
-    if (body.adult !== true) return json(res, 400, { error: 'adult' });
+    if (banned.has(u.cid)) return json(res, 403, { error: 'banned' });
+    if (IV_ON ? !u.verified : body.adult !== true) return json(res, 400, { error: 'adult' });
     endChat(u, '상대가 대화를 끝냈어요.');
     u.nick = clean(body.nick).slice(0, 12) || '익명';
     u.tag = TAGS.includes(body.tag) ? body.tag : TAGS[0];
