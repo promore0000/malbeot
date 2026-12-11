@@ -119,6 +119,11 @@ function createStore(url) {
   const DAY_TTL = 400 * 86400;
   return {
     kind: url ? 'kv' : 'memory',
+    async words() { return (await run('SMEMBERS', 'uy:words')) || []; },
+    async addWord(w) { await run('SADD', 'uy:words', w); },
+    async delWord(w) { await run('SREM', 'uy:words', w); },
+    async handled() { return (await run('SMEMBERS', 'uy:handled')) || []; },
+    async handle(id) { await run('SADD', 'uy:handled', id); },
     async addReport(rep) { await run('LPUSH', 'uy:reports', JSON.stringify(rep)); await run('LTRIM', 'uy:reports', 0, 999); },
     async reports(n = 200) { const l = await run('LRANGE', 'uy:reports', 0, n - 1); return (l || []).map(s => { try { return JSON.parse(s); } catch (e) { return null; } }).filter(Boolean); },
     async ban(cid) { await run('SADD', 'uy:banned', cid); },

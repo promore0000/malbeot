@@ -84,6 +84,7 @@ async function checkIdentity(id) {
 }
 
 const TAGS = ['아무 얘기', '음악', '게임', '고민 상담', '영화·드라마', '공부·일'];
+const extraBad = new Set();       // 운영자 화면에서 추가한 금지어 (저장소에 보관)
 const BAD = ['씨발', '시발', 'ㅅㅂ', '병신', 'ㅂㅅ', '좆', '개새', '지랄', '섹스', '몸캠', '조건만남', '야동', '죽어'];
 
 // sid(접속 하나) → 사용자 상태
@@ -93,6 +94,7 @@ const blocks = new Map();
 const queue = []; // 대기 중인 sid
 const AUTO_BAN_REPORTS = 3;
 store.banned().then(l => l.forEach(c => banned.add(c)));
+store.words().then(l => l.forEach(w => extraBad.add(w)));
 let peakDay = '', peak = 0;
 const ipConns = new Map();
 
@@ -102,6 +104,7 @@ function clean(t) {
   t = t.replace(/(https?:\/\/|www\.)\S+/gi, '[링크 가림]');
   t = t.replace(/(카톡|카카오톡|오픈채팅|라인|텔레|인스타)\s*(아이디|id|ID)?\s*[:：]?\s*[A-Za-z0-9_.\-]{4,}/g, '[아이디 가림]');
   for (const w of BAD) t = t.split(w).join('*'.repeat(w.length));
+  for (const w of extraBad) t = t.split(w).join('*'.repeat(w.length));
   return t;
 }
 const okId = s => typeof s === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(s);
@@ -272,6 +275,20 @@ const server = http.createServer(async (req, res) => {
     if (url.searchParams.get('back')) { res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end(); }
     return json(res, 200, { ok: true, banned: banned.size });
   }
+  // 금지어 추가·삭제, 신고 확인 처리 (운영자 화면의 버튼이 부름)
+  if (req.method === 'GET' && (url.pathname === '/admin/words' || url.pathname === '/admin/handle')) {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (url.pathname === '/admin/words') {
+      const add = String(url.searchParams.get('add') || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20);
+      const del = String(url.searchParams.get('del') || '').slice(0, 20);
+      if (add.length >= 1) { extraBad.add(add); await store.addWord(add); }
+      if (del) { extraBad.delete(del); await store.delWord(del); }
+    } else {
+      const id = String(url.searchParams.get('id') || '').slice(0, 40);
+      if (id) await store.handle(id);
+    }
+    res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) + (url.pathname === '/admin/words' ? '#words' : '#reports') }); return res.end();
+  }
   if (req.method === 'GET' && url.pathname === '/admin/unban') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);
@@ -285,7 +302,8 @@ const server = http.createServer(async (req, res) => {
     const days = [];
     for (let i = 0; i < 14; i++) { const d = new Date(Date.now() + 9 * 3600e3 - i * 864e5).toISOString().slice(0, 10); days.push([d, await store.day(d)]); }
     const reps = await store.reports(100), bans = await store.banned(), k = encodeURIComponent(ADMIN_KEY);
-    return html(res, 200, require('./pages').admin({ esc, days, reps, bans, k, online: users.size, waiting: queue.length, storeKind: store.kind, IV_ON, ADS_ON }));
+    const handled = new Set(await store.handled());
+    return html(res, 200, require('./pages').admin({ esc, days, reps, bans, k, online: users.size, waiting: queue.length, storeKind: store.kind, IV_ON, ADS_ON, handled, baseWords: BAD, extraWords: [...extraBad] }));
   }
 
   // 운영자 신고 열람: /admin/reports?key=비밀번호
@@ -355,7 +373,7 @@ const server = http.createServer(async (req, res) => {
     if (!p) return json(res, 409, { error: 'no partner' });
     block(u, p);
     if (act === 'report') {
-      const rep = { at: new Date().toISOString(), reason: clean(body.reason).slice(0, 30), reporter: { nick: u.nick, cid: u.cid, ip: u.ip }, target: { nick: p.nick, cid: p.cid, ip: p.ip }, log: u.pair.log.slice(-20) };
+      const rep = { id: crypto.randomBytes(6).toString('hex'), at: new Date().toISOString(), reason: clean(body.reason).slice(0, 30), reporter: { nick: u.nick, cid: u.cid, ip: u.ip }, target: { nick: p.nick, cid: p.cid, ip: p.ip }, log: u.pair.log.slice(-20) };
       store.addReport(rep); store.count(today(), 'reports');
       // 24시간 안에 서로 다른 3명에게 신고받으면 24시간 자동 정지
       store.reportedBy(p.cid, u.cid).then(n => {

@@ -62,7 +62,9 @@ ${IV_ON ? '<tr><td>(주)포트원 및 본인확인기관</td><td>휴대폰 본�
 };
 
 // 운영자 화면
-module.exports.admin = function admin({ esc, days, reps, bans, k, online, waiting, storeKind, IV_ON, ADS_ON }) {
+module.exports.admin = function admin({ esc, days, reps, bans, k, online, waiting, storeKind, IV_ON, ADS_ON, handled = new Set(), baseWords = [], extraWords = [] }) {
+  const rid = r => String(r.id || ((r.at || '') + (r.target && r.target.cid || ''))).replace(/[^A-Za-z0-9:.-]/g, '').slice(0, 40);
+  const open = reps.filter(r => !handled.has(rid(r))).length;
   const rows = days.map(([d, s]) => `<tr><td>${esc(d)}</td><td class="n">${+s.visitors || 0}</td><td class="n">${+s.visits || 0}</td><td class="n">${+s.matches || 0}</td><td class="n">${+s.messages || 0}</td><td class="n">${+s.reports || 0}</td><td class="n">${+s.peak || 0}</td></tr>`).join('');
   const banSet = new Set(bans);
   const repRows = reps.map(r => {
@@ -70,18 +72,29 @@ module.exports.admin = function admin({ esc, days, reps, bans, k, online, waitin
     const log = (r.log || []).map(m => `<div><b>${esc(m.from)}</b> ${esc(m.text)}</div>`).join('') || '<div class="mute">대화 없음</div>';
     const c = String(t.cid || '');
     const act = banSet.has(c) ? `<a class="btn ghost" href="/admin/unban?key=${k}&cid=${encodeURIComponent(c)}">정지 풀기</a>` : `<a class="btn" href="/admin/ban?key=${k}&back=1&cid=${encodeURIComponent(c)}">이용정지</a>`;
-    return `<tr><td>${esc(String(r.at || '').replace('T', ' ').slice(0, 16))}<br><span class="mute">UTC</span></td><td>${esc(r.reason)}</td><td><b>${esc(t.nick)}</b><br><span class="mute">${esc(c)}</span></td><td>${esc(f.nick)}</td><td class="log">${log}</td><td>${act}</td></tr>`;
+    const done = handled.has(rid(r));
+    const mark = done ? '<span class="ok">확인함</span>' : `<a class="btn ghost" href="/admin/handle?key=${k}&id=${encodeURIComponent(rid(r))}">확인함 표시</a>`;
+    return `<tr${done ? ' class="done"' : ''}><td>${esc(String(r.at || '').replace('T', ' ').slice(0, 16))}<br><span class="mute">UTC</span></td><td>${esc(r.reason)}</td><td><b>${esc(t.nick)}</b><br><span class="mute">${esc(c)}</span></td><td>${esc(f.nick)}</td><td class="log">${log}</td><td><div class="acts">${act}${mark}</div></td></tr>`;
   }).join('') || '<tr><td colspan="6" class="mute">아직 신고가 없어요.</td></tr>';
   return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>우연톡 운영자</title><style>${CSS}
 .n{text-align:right;font-variant-numeric:tabular-nums}.mute{color:var(--mute);font-size:13px}.wrap{overflow-x:auto}.log{max-width:340px;font-size:13.5px}
 .kpi{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 4px}.kpi div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px}.kpi b{display:block;font-size:26px}
-.btn{display:inline-block;background:var(--coral);color:#fff;border-radius:10px;padding:8px 12px;text-decoration:none;font-weight:700;font-size:14px;white-space:nowrap}.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}</style></head>
+.acts{display:flex;flex-direction:column;gap:6px;align-items:flex-start}.ok{color:#1f9d57;font-weight:700;font-size:14px}tr.done td{opacity:.55}
+.wf{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.wf input{min-height:40px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font:inherit;background:var(--bg);color:var(--ink)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:1px solid var(--line);border-radius:99px;padding:4px 12px;font-size:14px}.chip a{color:var(--coral);margin-left:4px}
+.btn{border:0;cursor:pointer;font-family:inherit;display:inline-block;background:var(--coral);color:#fff;border-radius:10px;padding:8px 12px;text-decoration:none;font-weight:700;font-size:14px;white-space:nowrap}.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}</style></head>
 <body><header><a href="/">우연톡</a></header><main style="max-width:1100px">
 <h1>운영자 화면</h1>
-<div class="kpi"><div>지금 접속<b>${online}</b></div><div>대기 중<b>${waiting}</b></div><div>오늘 방문자<b>${+(days[0][1].visitors) || 0}</b></div><div>오늘 연결<b>${+(days[0][1].matches) || 0}</b></div></div>
+<div class="kpi"><div>지금 접속<b>${online}</b></div><div>대기 중<b>${waiting}</b></div><div>오늘 방문자<b>${+(days[0][1].visitors) || 0}</b></div><div>오늘 연결<b>${+(days[0][1].matches) || 0}</b></div><div>확인 안 한 신고<b>${open}</b></div></div>
 <p class="mute">저장소: ${storeKind === 'kv' ? 'Render Key Value (서버를 다시 켜도 유지)' : '서버 메모리 (서버를 다시 켜면 사라짐)'} · 본인인증: ${IV_ON ? '켜짐' : '꺼짐'} · 광고: ${ADS_ON ? '켜짐' : '꺼짐'}</p>
 <h2>최근 14일 (한국 시간)</h2><div class="wrap"><table><tr><th>날짜</th><th>방문자</th><th>접속 수</th><th>대화 연결</th><th>메시지</th><th>신고</th><th>최대 동시 접속</th></tr>${rows}</table></div>
-<h2>신고 (최근 100건)</h2><div class="wrap"><table><tr><th>시각</th><th>사유</th><th>신고당한 사람</th><th>신고한 사람</th><th>최근 대화</th><th>조치</th></tr>${repRows}</table></div>
-<p class="mute">이용정지 중: ${bans.length}명</p></main></body></html>`;
+<h2 id="reports">신고 (최근 100건)</h2><div class="wrap"><table><tr><th>시각</th><th>사유</th><th>신고당한 사람</th><th>신고한 사람</th><th>최근 대화</th><th>조치</th></tr>${repRows}</table></div>
+<p class="mute">이용정지 중: ${bans.length}명</p>
+<h2 id="words">금지어</h2>
+<p class="mute">대화에서 아래 단어는 * 로 가려져요. 기본 금지어는 코드에 들어 있고, 여기서 추가한 단어는 저장소에 보관돼요.</p>
+<form class="wf" action="/admin/words" method="get"><input type="hidden" name="key" value="${esc(decodeURIComponent(k))}"><input name="add" maxlength="20" placeholder="추가할 단어" required aria-label="추가할 금지어"><button class="btn" type="submit">추가</button></form>
+<div class="chips">${extraWords.map(w => `<span class="chip">${esc(w)} <a href="/admin/words?key=${k}&del=${encodeURIComponent(w)}" aria-label="${esc(w)} 삭제">삭제</a></span>`).join('') || '<span class="mute">추가한 금지어가 없어요.</span>'}</div>
+<p class="mute">기본 금지어: ${baseWords.map(esc).join(', ')}</p>
+</main></body></html>`;
 };

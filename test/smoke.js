@@ -117,6 +117,23 @@ test('서로 다른 3명에게 신고받으면 24시간 정지된다', async () 
   bad.close();
 });
 
+test('운영자가 추가한 금지어가 바로 가려지고, 신고를 확인함으로 표시할 수 있다', async () => {
+  await fetch(BASE + '/admin/words?key=test-key&add=' + encodeURIComponent('바나나'), { redirect: 'manual' });
+  const a = await user('a'), b = await user('b');
+  await a.join(); await b.join(); await a.wait('matched');
+  await post('send', { sid: a.sid, text: '바나나 먹자' });
+  assert.strictEqual((await b.wait('msg')).text, '*** 먹자');
+  assert.ok((await post('report', { sid: b.sid, reason: '기타' })).ok);
+  const list = await (await fetch(BASE + '/admin/reports?key=test-key')).json();
+  const id = list.reports[0].id;
+  assert.ok(id, '신고에 번호가 없음');
+  await fetch(BASE + `/admin/handle?key=test-key&id=${id}`, { redirect: 'manual' });
+  const page = await (await fetch(BASE + '/admin?key=test-key')).text();
+  assert.ok(page.includes('확인함</span>') && page.includes('바나나'));
+  await fetch(BASE + '/admin/words?key=test-key&del=' + encodeURIComponent('바나나'), { redirect: 'manual' });
+  a.close(); b.close();
+});
+
 (async () => {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT, ADMIN_KEY: 'test-key', KV_URL: '', RENDER: '', PORTONE_STORE_ID: '', REDIRECT_TO: '' }, stdio: ['ignore', 'pipe', 'inherit'],
