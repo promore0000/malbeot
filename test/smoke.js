@@ -148,6 +148,30 @@ test('백업 파일을 받고 다시 올릴 수 있다', async () => {
   assert.strictEqual((await fetch(BASE + '/admin/backup')).status, 403);
 });
 
+test('사진은 서로 켜고 몇 마디 나눈 뒤에만 오가고, 사진이 아니면 막힌다', async () => {
+  const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString('base64');
+  const a = await user('a'), b = await user('b');
+  await a.join(); await b.join(); await a.wait('matched');
+  assert.strictEqual((await post('photo', { sid: a.sid, data: jpg })).error, 'too_early');
+  for (let i = 0; i < 3; i++) {
+    await post('send', { sid: a.sid, text: 'a' + i }); await post('send', { sid: b.sid, text: 'b' + i }); await sleep(650);
+  }
+  assert.strictEqual((await post('photo', { sid: a.sid, data: jpg })).error, 'me_off');
+  await post('photo_toggle', { sid: a.sid, on: true });
+  assert.strictEqual((await post('photo', { sid: a.sid, data: jpg })).error, 'partner_off');
+  await post('photo_toggle', { sid: b.sid, on: true });
+  const fake = 'data:image/jpeg;base64,' + Buffer.from('<script>').toString('base64');
+  assert.strictEqual((await post('photo', { sid: a.sid, data: fake })).error, 'bad_photo');
+  assert.ok((await post('photo', { sid: a.sid, data: jpg })).ok);
+  assert.strictEqual((await b.wait('photo')).src, jpg);
+  assert.strictEqual((await post('photo', { sid: a.sid, data: jpg })).error, 'photo_slow');
+  assert.ok((await post('report', { sid: b.sid, reason: '음란한 대화' })).ok);
+  const list = await (await fetch(BASE + '/admin/reports?key=test-key')).json();
+  const logText = JSON.stringify(list.reports[0].log);
+  assert.ok(logText.includes('[사진 ') && !logText.includes('base64'), '신고 기록에 사진 원본이 들어가면 안 됨');
+  a.close(); b.close();
+});
+
 (async () => {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT, ADMIN_KEY: 'test-key', KV_URL: '', RENDER: '', PORTONE_STORE_ID: '', REDIRECT_TO: '' }, stdio: ['ignore', 'pipe', 'inherit'],

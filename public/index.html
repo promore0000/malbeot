@@ -133,7 +133,7 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
   </section>
 
 <style>
-.chat{padding:0;display:flex;flex-direction:column;height:min(72vh,640px);min-height:440px;overflow:hidden}
+.chat{padding:0;display:flex;flex-direction:column;height:min(80vh,700px);min-height:480px;overflow:hidden}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .who{flex:1 1 140px}.who b{display:block;font-size:17px}.who small{color:var(--mute);font-size:13px}
 .bar button{min-height:40px;padding:0 12px;font-size:14px}
@@ -157,6 +157,18 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .rate button{min-height:40px;padding:0 12px}
 @media(max-width:420px){.rate{grid-template-columns:1fr 1fr}.rate span{grid-column:1/-1}}
 .ad{margin-top:18px;min-height:90px}
+.pbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 10px 0;font-size:14px}
+.ptog{display:inline-flex;align-items:center;gap:6px;min-height:40px;cursor:pointer;font-weight:600}
+.ptog input{width:20px;height:20px;accent-color:var(--coral)}
+.pbtn{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600;cursor:pointer}
+.pbtn[aria-disabled=true]{opacity:.4;cursor:not-allowed}
+.pbtn:focus-within{outline:3px solid var(--sun)}
+.pst{color:var(--mute);flex:1 1 200px;font-size:13px}
+.m.pic{flex:none;padding:0;background:transparent!important;position:relative;width:min(260px,70%);max-width:none;overflow:hidden;border-radius:14px;isolation:isolate}
+.m.pic img{display:block;width:100%;height:auto;max-height:340px;object-fit:cover;border-radius:14px;background:var(--theirs)}
+.m.pic.blur img{filter:blur(24px);transform:scale(1.02)}
+.m.pic .reveal{position:absolute;inset:0;display:grid;place-items:center;border-radius:14px;background:rgba(0,0,0,.25);color:#fff;font-weight:700;width:100%;height:100%}
+.m.pic:not(.blur) .reveal{display:none}
 </style>
   <section class="panel chat hide" id="chat">
     <div class="bar">
@@ -169,6 +181,11 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
     <div class="log" id="log" aria-live="polite"></div>
     <div class="typing" id="typing"></div>
     <div class="emo" id="emo" aria-label="빠른 이모티콘"></div>
+    <div class="pbar" id="pbar">
+      <label class="ptog"><input type="checkbox" id="photoOn"><span>사진 주고받기</span></label>
+      <label class="pbtn" id="pbtnL" aria-disabled="true"><input type="file" id="photoIn" accept="image/jpeg,image/png,image/webp" hidden disabled>사진 보내기</label>
+      <span class="pst" id="pst">서로 3마디씩 나눈 뒤부터 사진을 주고받을 수 있어요.</span>
+    </div>
     <form class="send" id="sendForm"><input id="msg" maxlength="150" autocomplete="off" placeholder="메시지를 입력하세요 (150자)" aria-label="메시지"><button>보내기</button></form>
     <div class="after hide" id="after"><div class="rate" id="rate"><span>이번 대화 어땠나요?</span><button class="ghost" id="rGood">좋았어요</button><button class="ghost" id="rBad">별로였어요</button></div><button class="go" id="again" style="width:auto">새 상대 찾기</button><button class="ghost" id="home">처음으로</button></div>
   </section>
@@ -239,9 +256,12 @@ function connect(){
   es.addEventListener('matched',e=>{const d=JSON.parse(e.data);st='chat';pNick=String(d.nick||'익명');
     const mn=d.manner||{},up=+mn.up||0,dn=+mn.down||0;
     $('pNick').textContent=pNick;$('pTag').textContent=(d.tag?'관심 주제: '+d.tag+' · ':'')+(up+dn?`매너 좋았어요 ${up} · 별로였어요 ${dn}`:'아직 매너 평가가 없어요');
-    rateOK=false;$('rate').classList.add('hide');$('log').textContent='';$('typing').textContent='';
+    rateOK=false;$('rate').classList.add('hide');
+    $('photoOn').checked=false;photoUI({state:'too_early',meOn:false,partnerOn:false,after:3});$('log').textContent='';$('typing').textContent='';
     sys(`${pNick}님과 연결됐어요. 반갑게 인사해 보세요.`);show();
     $('chat').scrollIntoView({block:'start',behavior:'smooth'});notify('대화 상대와 연결됐어요');$('msg').focus({preventScroll:true})});
+  es.addEventListener('photo_state',e=>{photoUI(JSON.parse(e.data))});
+  es.addEventListener('photo',e=>{const d=JSON.parse(e.data);if(st==='chat'){addPhoto('them',String(d.src||''));notify('새 사진')}});
   es.addEventListener('msg',e=>{const d=JSON.parse(e.data);if(st==='chat'){add('them',String(d.text||''));$('typing').textContent='';notify('새 메시지')}});
   es.addEventListener('typing',e=>{const d=JSON.parse(e.data);$('typing').textContent=d.on&&st==='chat'?`${pNick}님이 입력 중…`:''});
   es.addEventListener('ended',e=>{const d=JSON.parse(e.data);end(String(d.reason||'대화가 끝났어요.'))});
@@ -299,6 +319,7 @@ function show(){
   $('chat').classList.toggle('hide',st!=='chat'&&st!=='ended');
   $('sendForm').classList.toggle('hide',st!=='chat');
   $('emo').classList.toggle('hide',st!=='chat');
+  $('pbar').classList.toggle('hide',st!=='chat');
   $('after').classList.toggle('hide',st!=='ended');
   for(const b of ['reportBtn','blockBtn','nextBtn','leaveBtn'])$(b).disabled=st!=='chat';
 }
@@ -326,6 +347,54 @@ async function rate(good){
   $('rate').querySelector('span').textContent='평가해 주셔서 고마워요.';$('rGood').classList.add('hide');$('rBad').classList.add('hide');
 }
 $('rGood').onclick=()=>rate(true);$('rBad').onclick=()=>rate(false);
+
+/* 사진: 서로 켜야 하고, 몇 마디 나눈 뒤부터. 보내기 전에 크기를 줄이며 위치정보(EXIF)가 지워짐 */
+const PST={too_early:n=>`서로 ${n}마디씩 나눈 뒤부터 사진을 주고받을 수 있어요.`,me_off:()=>'사진을 보내거나 받으려면 \'사진 주고받기\'를 켜 주세요.',partner_off:()=>'상대가 \'사진 주고받기\'를 켜면 보낼 수 있어요.',ok:()=>'사진을 보낼 수 있어요. 받은 사진은 흐리게 보이고, 눌러야 보여요.'};
+let pOK=false;
+function photoUI(d){
+  pOK=d.state==='ok';
+  $('photoIn').disabled=!pOK;$('pbtnL').setAttribute('aria-disabled',String(!pOK));
+  let t=(PST[d.state]||PST.too_early)(+d.after||3);
+  if(d.partnerOn&&!d.meOn&&d.state!=='too_early')t='상대가 사진 주고받기를 켰어요. 원하면 켜 주세요.';
+  $('pst').textContent=t;
+}
+$('photoOn').onchange=()=>{api('photo_toggle',{on:$('photoOn').checked})};
+function addPhoto(who,src){
+  if(!/^data:image\/(jpeg|png|webp);base64,/.test(src))return;
+  const d=document.createElement('div');d.className='m pic '+who+(who==='them'?' blur':'');
+  const im=document.createElement('img');im.alt=who==='me'?'보낸 사진':'받은 사진';im.src=src;
+  im.onload=()=>{$('log').scrollTop=$('log').scrollHeight};
+  d.append(im);
+  if(who==='them'){const b=document.createElement('button');b.type='button';b.className='reveal';b.textContent='눌러서 보기';b.onclick=()=>d.classList.remove('blur');d.append(b)}
+  $('log').append(d);$('log').scrollTop=$('log').scrollHeight;
+  if(who==='them')sys('원치 않는 사진이면 위의 신고 버튼을 눌러 주세요.');
+}
+async function shrink(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=url});
+    const s=Math.min(1,1280/Math.max(img.naturalWidth,img.naturalHeight));
+    const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);
+    const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+    for(const q of [.82,.7,.55,.4]){const out=c.toDataURL('image/jpeg',q);if(out.length<680*1024)return out}
+    return null;
+  }finally{URL.revokeObjectURL(url)}
+}
+$('photoIn').onchange=async()=>{
+  const f=$('photoIn').files[0];$('photoIn').value='';
+  if(!f||!pOK||st!=='chat')return;
+  if(!/^image\//.test(f.type))return sys('사진 파일만 보낼 수 있어요.');
+  $('pst').textContent='사진을 보내는 중…';
+  let data=null;try{data=await shrink(f)}catch(e){}
+  if(!data){sys('이 사진은 보낼 수 없어요. 다른 사진을 골라 주세요.');return photoUI({state:'ok'})}
+  const r=await api('photo',{data});
+  if(r.ok)addPhoto('me',data);
+  else if(r.error==='photo_slow')sys(`사진은 ${+r.wait||20}초 뒤에 다시 보낼 수 있어요.`);
+  else if(r.error==='photo_limit')sys('한 대화에서는 사진을 10장까지 보낼 수 있어요.');
+  else if(r.error==='partner_off')sys('상대가 사진 주고받기를 껐어요.');
+  else sys('사진을 보내지 못했어요.');
+  photoUI({state:r.ok||r.error==='photo_slow'||r.error==='photo_limit'?'ok':(r.error||'too_early')});
+};
 
 /* 다른 탭에 있을 때 알림: 탭 제목 + 짧은 소리 */
 const TITLE=document.title;let unread=0,actx=null;

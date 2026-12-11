@@ -93,6 +93,24 @@ const users = new Map();
 const blocks = new Map();
 const queue = []; // 대기 중인 sid
 const AUTO_BAN_REPORTS = 3;
+// 사진: 서로 '사진 주고받기'를 켜고, 둘 다 몇 마디 나눈 뒤부터. 서버에 저장하지 않고 전달만 합니다.
+const PHOTO_MAX = 700 * 1024;      // data URL 길이 기준 (약 500KB 사진)
+const PHOTO_AFTER = 3;             // 둘 다 메시지를 이만큼 보낸 뒤부터
+const PHOTO_GAP = 20 * 1000;       // 사진 사이 최소 간격
+const PHOTO_PER_CHAT = 10;
+function photoState(u, p) {
+  if (!p || !u.pair) return 'no_partner';
+  const mine = u.pair.log.filter(m => m.cid === u.cid && !m.photo).length;
+  const theirs = u.pair.log.filter(m => m.cid === p.cid && !m.photo).length;
+  if (mine < PHOTO_AFTER || theirs < PHOTO_AFTER) return 'too_early';
+  if (!u.photoOn) return 'me_off';
+  if (!p.photoOn) return 'partner_off';
+  return 'ok';
+}
+function photoInfo(u) {
+  const p = u.partner && users.get(u.partner);
+  return { state: photoState(u, p), meOn: !!u.photoOn, partnerOn: !!(p && p.photoOn), after: PHOTO_AFTER };
+}
 store.banned().then(l => l.forEach(c => banned.add(c)));
 store.words().then(l => l.forEach(w => extraBad.add(w)));
 let peakDay = '', peak = 0;
@@ -144,6 +162,7 @@ function match() {
     a.partner = b.sid; b.partner = a.sid; a.pair = b.pair = { id: pairId, log };
     a.state = b.state = 'chat';
     a.rateFor = b.rateFor = null;
+    a.photoOn = b.photoOn = false; a.photos = b.photos = 0; a.lastPhoto = b.lastPhoto = 0;
     store.count(today(), 'matches');
     Promise.all([store.manner(a.cid), store.manner(b.cid)]).then(([ma, mb]) => {
       send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb });
@@ -187,10 +206,10 @@ function html(res, code, body) {
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, max = 4000) {
   return new Promise((ok, no) => {
     let s = '';
-    req.on('data', c => { s += c; if (s.length > 4000) { no(new Error('too big')); req.destroy(); } });
+    req.on('data', c => { s += c; if (s.length > max) { no(new Error('too big')); req.destroy(); } });
     req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch (e) { no(e); } });
   });
 }
@@ -345,7 +364,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { token: makeToken(r.uid), days: TOKEN_DAYS });
   }
   let body;
-  try { body = await readBody(req); } catch (e) { return json(res, 400, { error: 'bad body' }); }
+  try { body = await readBody(req, url.pathname === '/api/photo' ? PHOTO_MAX + 2000 : 4000); } catch (e) { return json(res, 400, { error: 'bad body' }); }
   const u = users.get(body.sid);
   if (!u) return json(res, 400, { error: 'no session' });
   const act = url.pathname.slice(5);
@@ -382,8 +401,37 @@ const server = http.createServer(async (req, res) => {
     u.pair.log.push({ from: u.nick, cid: u.cid, text, at: now });
     if (u.pair.log.length > 40) u.pair.log.shift();
     send(p, 'msg', { text });
+    send(u, 'photo_state', photoInfo(u)); send(p, 'photo_state', photoInfo(p));
     store.count(today(), 'messages');
     return json(res, 200, { ok: true, text });
+  }
+  if (act === 'photo_toggle') {
+    if (!p) return json(res, 409, { error: 'no partner' });
+    u.photoOn = body.on === true;
+    send(u, 'photo_state', photoInfo(u)); send(p, 'photo_state', photoInfo(p));
+    return json(res, 200, { ok: true });
+  }
+  if (act === 'photo') {
+    if (!p) return json(res, 409, { error: 'no partner' });
+    const stt = photoState(u, p);
+    if (stt !== 'ok') return json(res, 403, { error: stt });
+    const now = Date.now();
+    if (now - u.lastPhoto < PHOTO_GAP) return json(res, 429, { error: 'photo_slow', wait: Math.ceil((PHOTO_GAP - (now - u.lastPhoto)) / 1000) });
+    if (u.photos >= PHOTO_PER_CHAT) return json(res, 429, { error: 'photo_limit' });
+    const src = typeof body.data === 'string' ? body.data : '';
+    const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/.exec(src);
+    if (!m || src.length > PHOTO_MAX) return json(res, 400, { error: 'bad_photo' });
+    const bin = Buffer.from(m[2], 'base64');
+    const magic = { jpeg: [0xff, 0xd8, 0xff], png: [0x89, 0x50, 0x4e, 0x47], webp: [0x52, 0x49, 0x46, 0x46] }[m[1]];
+    if (!magic.every((b, i) => bin[i] === b)) return json(res, 400, { error: 'bad_photo' });
+    u.lastPhoto = now; u.photos++;
+    // 신고 증거용으로는 사진 자체가 아니라 식별값(해시)만 남깁니다
+    const hash = crypto.createHash('sha256').update(bin).digest('hex').slice(0, 16);
+    u.pair.log.push({ from: u.nick, cid: u.cid, text: `[사진 ${hash}]`, photo: true, at: now });
+    if (u.pair.log.length > 40) u.pair.log.shift();
+    send(p, 'photo', { src });
+    store.count(today(), 'photos');
+    return json(res, 200, { ok: true });
   }
   if (act === 'typing') { if (p) send(p, 'typing', { on: !!body.on }); return json(res, 200, { ok: true }); }
   if (act === 'block' || act === 'report') {
