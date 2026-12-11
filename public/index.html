@@ -78,6 +78,8 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
 .chips label:has(input:checked){background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .rules{margin:20px 0 0;padding:14px 16px 14px 34px;border-radius:14px;background:var(--bg);border:1px solid var(--line);font-size:14.5px}
 .rules li{margin:3px 0}
+.notice{margin:14px 0 0;padding:12px 16px;border-radius:14px;background:light-dark(#fff4ec,#2d1c14);border:1px solid var(--coral);font-size:14px;line-height:1.6}
+.notice b{color:var(--coral)}
 .iv{margin:16px 0 0;padding:14px 16px;border-radius:14px;border:1px dashed var(--coral);background:var(--bg)}
 .iv p{margin:8px 0 0;font-size:14px;color:var(--mute)}
 .iv.ok{border-style:solid;border-color:#1fbf6b}
@@ -101,13 +103,15 @@ main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40
       <li>만 19세 이상만 이용할 수 있어요.</li>
       <li>전화번호, 카톡 아이디, 주소 같은 개인정보는 주고받지 마세요. 자동으로 가려져요.</li>
       <li>욕설, 음란한 대화, 만남 유도, 혐오 표현은 금지예요.</li>
-      <li>대화 내용은 저장되지 않아요. 신고할 때만 최근 대화가 운영자에게 전달돼요.</li>
     </ul>
+    <div class="notice" id="monNotice">
+      <b>안내</b> 안전한 운영을 위해 이곳의 <b>대화 내용과 주고받은 사진을 운영자가 볼 수 있어요.</b> 대화 글은 7일, 사진은 약 6시간 동안 보관된 뒤 자동으로 지워져요. 동의하지 않으시면 이용하지 말아 주세요.
+    </div>
     <div class="iv hide" id="ivBox">
       <button class="ivbtn" id="ivBtn" type="button">휴대폰 본인인증</button>
       <p id="ivMsg">만 19세 이상인지 확인하기 위해 휴대폰 본인인증이 필요해요. 한 번 인증하면 30일 동안 다시 하지 않아도 돼요.</p>
     </div>
-    <label class="agree"><input type="checkbox" id="agree"><span id="agreeTxt">만 19세 이상이며 위 이용 규칙에 동의합니다.</span></label>
+    <label class="agree"><input type="checkbox" id="agree"><span id="agreeTxt">만 19세 이상이며, 위 이용 규칙과 운영자 열람 안내에 동의합니다.</span></label>
     <button class="go" id="start" disabled>상대 찾기</button>
     %%AD_SLOT%%
   </section>
@@ -278,7 +282,7 @@ let iv=null,token='';
 try{const t=JSON.parse(localStorage.getItem('uy-token')||'null');if(t&&t.exp>Date.now())token=t.t}catch(e){}
 function ivUI(){
   if(!iv)return;
-  $('ivBox').classList.remove('hide');$('agreeTxt').textContent='위 이용 규칙에 동의합니다.';
+  $('ivBox').classList.remove('hide');$('agreeTxt').textContent='위 이용 규칙과 운영자 열람 안내에 동의합니다.';
   $('ivBox').classList.toggle('ok',!!token);$('ivBtn').classList.toggle('hide',!!token);
   if(token)$('ivMsg').textContent='본인인증을 마쳤어요. 바로 상대를 찾을 수 있어요.';
   canStart();

@@ -93,6 +93,33 @@ const users = new Map();
 const blocks = new Map();
 const queue = []; // 대기 중인 sid
 const AUTO_BAN_REPORTS = 3;
+// 투명 모니터링(입장 화면에 명시, 동의 후 입장): 진행 중/최근 대화와 사진을 운영자가 열람
+const MON_ON = process.env.MONITOR !== 'off';     // 기본 켜짐. 끄려면 MONITOR=off
+const convos = new Map();            // 진행 중 pairId -> 대화 기록(사진 포함, 메모리)
+const recentConvos = [];             // 끝난 대화 (메모리, 최근 200개, 사진 포함)
+const photoStore = new Map();        // photoId -> { data, at } (메모리에만, 짧게 보관)
+const PHOTO_KEEP = 300, PHOTO_TTL = 6 * 3600 * 1000, PHOTO_BYTES_CAP = 60 * 1024 * 1024;
+let photoBytes = 0;
+function sweepPhotos() {
+  const now = Date.now();
+  for (const [id, pp] of photoStore) if (now - pp.at > PHOTO_TTL) { photoBytes -= pp.data.length; photoStore.delete(id); }
+  while ((photoStore.size > PHOTO_KEEP || photoBytes > PHOTO_BYTES_CAP) && photoStore.size) {
+    const first = photoStore.keys().next().value;
+    photoBytes -= photoStore.get(first).data.length; photoStore.delete(first);
+  }
+}
+function putPhoto(data) { const id = crypto.randomBytes(8).toString('hex'); photoStore.set(id, { data, at: Date.now() }); photoBytes += data.length; sweepPhotos(); return id; }
+setInterval(sweepPhotos, 10 * 60 * 1000);
+function finalizeConvo(pid) {
+  const cv = pid && convos.get(pid);
+  if (!cv || cv.ended) return;
+  cv.ended = true; cv.endedAt = Date.now();
+  recentConvos.unshift(cv); if (recentConvos.length > 200) recentConvos.length = 200;
+  // 텍스트 기록만 저장소에 7일 보관 (사진 원본은 메모리에만 짧게 두어 유출·장기보관 위험을 줄임)
+  store.saveConvo({ id: cv.id, at: new Date(cv.at).toISOString(), a: cv.a.nick, b: cv.b.nick, tag: cv.tag,
+    msgs: cv.msgs.map(m => ({ nick: m.nick, text: m.photoId ? '[사진]' : String(m.text || ''), at: m.at })) });
+  setTimeout(() => convos.delete(cv.id), 60000);
+}
 // 사진: 서로 '사진 주고받기'를 켜고, 둘 다 몇 마디 나눈 뒤부터. 서버에 저장하지 않고 전달만 합니다.
 const PHOTO_MAX = 700 * 1024;      // data URL 길이 기준 (약 500KB 사진)
 const PHOTO_AFTER = 3;             // 둘 다 메시지를 이만큼 보낸 뒤부터
@@ -164,6 +191,7 @@ function match() {
     a.rateFor = b.rateFor = null;
     a.photoOn = b.photoOn = false; a.photos = b.photos = 0; a.lastPhoto = b.lastPhoto = 0;
     store.count(today(), 'matches');
+    if (MON_ON) convos.set(pairId, { id: pairId, a: { cid: a.cid, nick: a.nick }, b: { cid: b.cid, nick: b.nick }, tag: a.tag, at: Date.now(), msgs: [], ended: false });
     Promise.all([store.manner(a.cid), store.manner(b.cid)]).then(([ma, mb]) => {
       send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb });
       send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma });
@@ -176,6 +204,7 @@ function endChat(u, reason) {
   const p = users.get(u.partner);
   u.last = p ? p.cid : null;
   const pid = u.pair && u.pair.id, talked = !!(u.pair && u.pair.log.length);
+  if (MON_ON) finalizeConvo(pid);
   u.rateFor = p && talked ? { cid: p.cid, pid } : null;
   u.partner = null; u.pair = null; u.state = 'idle';
   if (p) {
@@ -284,6 +313,24 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, IV_ON ? { iv: true, storeId: PO_STORE, channelKey: PO_CHANNEL } : { iv: false });
   }
 
+  // 운영자: 전송된 사진 원본 보기 (메모리에 남아 있는 동안)
+  if (req.method === 'GET' && url.pathname === '/admin/photo') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    const pp = photoStore.get(String(url.searchParams.get('id') || ''));
+    if (!pp) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('사진 보관 기간이 지났어요'); }
+    const mm = /^data:(image\/[a-z]+);base64,(.+)$/.exec(pp.data);
+    if (!mm) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': mm[1], 'Cache-Control': 'private, no-store' });
+    return res.end(Buffer.from(mm[2], 'base64'));
+  }
+  // 운영자: 진행 중 / 최근 대화 열람 (사진 포함)
+  if (req.method === 'GET' && url.pathname === '/admin/watch') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return html(res, 403, '<!DOCTYPE html><meta charset="utf-8"><p>운영자 비밀번호가 필요해요.</p>');
+    const live = [...convos.values()].filter(c => !c.ended).sort((a, b) => b.at - a.at);
+    const ended = recentConvos.slice(0, 40);
+    const saved = await store.convos(60);
+    return html(res, 200, require('./pages').watch({ esc, live, ended, saved, k: encodeURIComponent(ADMIN_KEY), on: MON_ON, havePhoto: id => photoStore.has(id) }));
+  }
   // 운영자 이용정지: /admin/ban?key=비밀번호&cid=신고목록의cid
   if (req.method === 'GET' && url.pathname === '/admin/ban') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
@@ -400,6 +447,7 @@ const server = http.createServer(async (req, res) => {
     if (text !== u.lastText) { u.lastText = text; u.repeat = 0; }
     u.pair.log.push({ from: u.nick, cid: u.cid, text, at: now });
     if (u.pair.log.length > 40) u.pair.log.shift();
+    if (MON_ON) { const cv = convos.get(u.pair.id); if (cv) cv.msgs.push({ cid: u.cid, nick: u.nick, text, at: now }); }
     send(p, 'msg', { text });
     send(u, 'photo_state', photoInfo(u)); send(p, 'photo_state', photoInfo(p));
     store.count(today(), 'messages');
@@ -429,6 +477,7 @@ const server = http.createServer(async (req, res) => {
     const hash = crypto.createHash('sha256').update(bin).digest('hex').slice(0, 16);
     u.pair.log.push({ from: u.nick, cid: u.cid, text: `[사진 ${hash}]`, photo: true, at: now });
     if (u.pair.log.length > 40) u.pair.log.shift();
+    if (MON_ON) { const id = putPhoto(src); const cv = convos.get(u.pair.id); if (cv) cv.msgs.push({ cid: u.cid, nick: u.nick, photoId: id, at: now }); }
     send(p, 'photo', { src });
     store.count(today(), 'photos');
     return json(res, 200, { ok: true });

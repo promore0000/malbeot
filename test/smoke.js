@@ -172,6 +172,27 @@ test('사진은 서로 켜고 몇 마디 나눈 뒤에만 오가고, 사진이 �
   a.close(); b.close();
 });
 
+test('운영자가 진행 중 대화와 전송된 사진을 볼 수 있다', async () => {
+  assert.strictEqual((await fetch(BASE + '/admin/watch')).status, 403);
+  const jpg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]).toString('base64');
+  const a = await user('감시수달'), b = await user('감시고래');
+  await a.join(); await b.join(); await a.wait('matched');
+  await post('send', { sid: a.sid, text: '모니터링테스트메시지' });
+  for (let i = 0; i < 3; i++) { await post('send', { sid: a.sid, text: 'x' + i }); await post('send', { sid: b.sid, text: 'y' + i }); await sleep(650); }
+  await post('photo_toggle', { sid: a.sid, on: true }); await post('photo_toggle', { sid: b.sid, on: true });
+  assert.ok((await post('photo', { sid: a.sid, data: jpg })).ok);
+  const page = await (await fetch(BASE + '/admin/watch?key=test-key')).text();
+  assert.ok(page.includes('모니터링테스트메시지'), '대화가 모니터링 화면에 안 보임');
+  assert.ok(page.includes('감시수달') && page.includes('감시고래'));
+  const idm = /\/admin\/photo\?key=[^&]+&id=([a-f0-9]+)/.exec(page);
+  assert.ok(idm, '사진 링크가 없음');
+  const img = await fetch(BASE + `/admin/photo?key=test-key&id=${idm[1]}`);
+  assert.strictEqual(img.status, 200);
+  assert.strictEqual(img.headers.get('content-type'), 'image/jpeg');
+  assert.strictEqual((await fetch(BASE + `/admin/photo?id=${idm[1]}`)).status, 403);
+  a.close(); b.close();
+});
+
 (async () => {
   server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT, ADMIN_KEY: 'test-key', KV_URL: '', RENDER: '', PORTONE_STORE_ID: '', REDIRECT_TO: '' }, stdio: ['ignore', 'pipe', 'inherit'],

@@ -132,6 +132,9 @@ function createStore(url) {
       for (const h of str(d.handled)) await run('SADD', 'uy:handled', h);
       return { reports: add.length };
     },
+    // 투명 모니터링: 끝난 대화의 텍스트 기록을 보관 (사진은 메모리에만, 여기엔 [사진]으로만 남김)
+    async saveConvo(rec) { await run('LPUSH', 'uy:convos', JSON.stringify(rec)); await run('LTRIM', 'uy:convos', 0, 499); run('EXPIRE', 'uy:convos', 7 * 86400); },
+    async convos(n = 100) { const l = await run('LRANGE', 'uy:convos', 0, n - 1); return (l || []).map(s => { try { return JSON.parse(s); } catch (e) { return null; } }).filter(Boolean); },
     async words() { return (await run('SMEMBERS', 'uy:words')) || []; },
     async addWord(w) { await run('SADD', 'uy:words', w); },
     async delWord(w) { await run('SREM', 'uy:words', w); },
