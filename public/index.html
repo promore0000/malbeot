@@ -59,7 +59,7 @@ button:focus-visible,input:focus-visible,label:focus-within{outline:3px solid va
 </style>
 <header class="top"><div class="in">
   <div><h1>우연톡</h1><p>가입 없이 바로, 우연히 만난 누군가와 1:1로 이야기해요</p></div>
-  <div class="tools"><button class="themeb" id="themeBtn" type="button" aria-label="화면 밝기 바꾸기">자동</button><span class="pill"><span class="dot" id="dot"></span><span id="online">연결 중…</span></span></div>
+  <div class="tools"><button class="themeb" id="themeBtn" type="button" aria-label="화면 밝기 바꾸기">자동</button></div>
 </div></header>
 
 <style>
@@ -268,13 +268,13 @@ function connect(){
   sid=uid();es=new EventSource('/events?sid='+sid+'&cid='+cid+(token?'&token='+encodeURIComponent(token):''));
   es.addEventListener('suspended',()=>{end('여러 명에게 신고를 받아 대화가 종료됐어요.');$('noRoom').textContent='여러 명에게 신고를 받아 24시간 동안 이용이 멈췄어요.';$('noRoom').classList.remove('hide')});
   es.addEventListener('banned',()=>{st='gate';show();$('noRoom').textContent='운영 정책 위반으로 이용이 정지됐어요.';$('noRoom').classList.remove('hide')});
-  es.onopen=()=>{up=true;$('dot').classList.add('on');$('noRoom').classList.add('hide');canStart()};
+  es.onopen=()=>{up=true;$('noRoom').classList.add('hide');canStart()};
   es.onerror=()=>{
-    up=false;$('dot').classList.remove('on');$('noRoom').classList.remove('hide');canStart();
+    up=false;$('noRoom').classList.remove('hide');canStart();
     if(st==='chat'){end('연결이 끊어졌어요.')}else if(st==='wait'){st='gate';show()}
     if(es.readyState===2)setTimeout(connect,3000);
   };
-  es.addEventListener('stats',e=>{const d=JSON.parse(e.data);$('online').textContent=`지금 ${+d.online||0}명 접속`;
+  es.addEventListener('stats',e=>{const d=JSON.parse(e.data);
     $('waitInfo').textContent=(+d.waiting)>1?`대기 중인 사람 ${+d.waiting}명 · 곧 연결돼요`:'아직 기다리는 사람이 없어요. 다른 사람이 들어오면 바로 연결해 드릴게요.'});
   es.addEventListener('matched',e=>{const d=JSON.parse(e.data);st='chat';pNick=String(d.nick||'익명');
     const mn=d.manner||{},up=+mn.up||0,dn=+mn.down||0;
