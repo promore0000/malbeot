@@ -1,4 +1,4 @@
-// 말벗 랜덤채팅 서버 — 외부 패키지 없이 Node.js 18 이상에서 실행됩니다.
+// 우연톡 랜덤채팅 서버 — 외부 패키지 없이 Node.js 18 이상에서 실행됩니다.
 // 실시간 전달: 서버 → 브라우저는 SSE(EventSource), 브라우저 → 서버는 fetch POST.
 'use strict';
 const http = require('http');
@@ -9,7 +9,14 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || '';          // 신고 열람용 비밀번호 (꼭 설정하세요)
 const REPORT_FILE = process.env.REPORT_FILE || path.join(__dirname, 'reports.jsonl');
-const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'));
+const SITE_URL = (process.env.SITE_URL || 'https://malbeot-hs93.onrender.com').replace(/\/+$/, '');
+// 구글 Search Console 소유권 확인 코드 (HTML 태그 방식의 content 값만)
+const VERIFY = (process.env.GOOGLE_SITE_VERIFICATION || '').replace(/[^A-Za-z0-9_\-]/g, '');
+const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
+  .split('%%SITE_URL%%').join(SITE_URL)
+  .replace('%%VERIFY%%', VERIFY ? `<meta name="google-site-verification" content="${VERIFY}">` : '');
+const ROBOTS = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /events\n\nSitemap: ${SITE_URL}/sitemap.xml\n`;
+const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`;
 
 const TAGS = ['아무 얘기', '음악', '게임', '고민 상담', '영화·드라마', '공부·일'];
 const BAD = ['씨발', '시발', 'ㅅㅂ', '병신', 'ㅂㅅ', '좆', '개새', '지랄', '섹스', '몸캠', '조건만남', '야동', '죽어'];
@@ -108,6 +115,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
     return res.end(INDEX);
   }
+  if (req.method === 'GET' && url.pathname === '/robots.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(ROBOTS);
+  }
+  if (req.method === 'GET' && url.pathname === '/sitemap.xml') {
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+    return res.end(SITEMAP);
+  }
 
   // 실시간 수신 통로
   if (req.method === 'GET' && url.pathname === '/events') {
@@ -184,4 +199,4 @@ const server = http.createServer(async (req, res) => {
   return json(res, 404, { error: 'unknown' });
 });
 
-server.listen(PORT, () => console.log(`말벗 서버 실행 중: http://localhost:${PORT}`));
+server.listen(PORT, () => console.log(`우연톡 서버 실행 중: http://localhost:${PORT}`));
