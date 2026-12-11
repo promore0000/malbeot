@@ -184,7 +184,7 @@ test('운영자가 진행 중 대화와 전송된 사진을 볼 수 있다', asy
   const page = await (await fetch(BASE + '/admin/watch?key=test-key')).text();
   assert.ok(page.includes('모니터링테스트메시지'), '대화가 모니터링 화면에 안 보임');
   assert.ok(page.includes('감시수달') && page.includes('감시고래'));
-  const idm = /\/admin\/photo\?key=[^&]+&id=([a-f0-9]+)/.exec(page);
+  const idm = /\/admin\/photo\?id=([a-f0-9]+)/.exec(page);
   assert.ok(idm, '사진 링크가 없음');
   const img = await fetch(BASE + `/admin/photo?key=test-key&id=${idm[1]}`);
   assert.strictEqual(img.status, 200);
@@ -207,6 +207,26 @@ test('연령대·성별이 상대에게 보이고, 처음 정한 프로필은 �
   const again = await a.join(undefined, { age: '45세 이상', gender: '여성' });
   assert.deepStrictEqual(again.profile, { age: '19~24세', gender: '남성' }, '프로필이 바뀌면 안 됨');
   a.close(); b.close();
+});
+
+test('보안 헤더가 붙고, 운영자는 키로 쿠키를 받아 이후엔 키 없이 접근한다', async () => {
+  const r = await fetch(BASE + '/');
+  assert.ok(/default-src/.test(r.headers.get('content-security-policy') || ''), 'CSP 없음');
+  assert.strictEqual(r.headers.get('x-frame-options'), 'DENY');
+  assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(/strict-origin/.test(r.headers.get('referrer-policy') || ''), '공개 페이지 referrer-policy');
+  const a = await fetch(BASE + '/admin?key=test-key', { redirect: 'manual' });
+  assert.strictEqual(a.status, 200);
+  assert.strictEqual(a.headers.get('referrer-policy'), 'no-referrer', '운영자 페이지는 no-referrer');
+  const sc = a.headers.get('set-cookie') || '';
+  assert.ok(/uy_admin=[a-f0-9]+/.test(sc) && /HttpOnly/i.test(sc) && /Secure/i.test(sc), '관리자 쿠키');
+  const cookie = (/(uy_admin=[a-f0-9]+)/.exec(sc) || [])[1];
+  // 키 없이 쿠키만으로 접근
+  assert.strictEqual((await fetch(BASE + '/admin/watch', { headers: { cookie } })).status, 200);
+  // 키도 쿠키도 없으면 막힘
+  assert.strictEqual((await fetch(BASE + '/admin/watch')).status, 403);
+  // 틀린 쿠키도 막힘
+  assert.strictEqual((await fetch(BASE + '/admin', { headers: { cookie: 'uy_admin=deadbeef' } })).status, 403);
 });
 
 (async () => {

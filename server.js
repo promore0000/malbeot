@@ -42,6 +42,28 @@ const PO_SECRET = process.env.PORTONE_API_SECRET || '';
 const PO_BASE = process.env.PORTONE_API_BASE || 'https://api.portone.io';
 const IV_ON = !!(PO_STORE && PO_CHANNEL && PO_SECRET);
 const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+// 관리자 인증: 타이밍 안전 비교 + 쿠키(키를 매번 URL에 넣지 않도록)
+function tsEq(a, b) {
+  a = String(a == null ? '' : a); b = String(b == null ? '' : b);
+  const ab = Buffer.from(a), bb = Buffer.from(b);
+  if (ab.length !== bb.length) return false;
+  try { return crypto.timingSafeEqual(ab, bb); } catch (e) { return false; }
+}
+const adminToken = crypto.createHmac('sha256', TOKEN_SECRET + ':admin').update('v1').digest('hex');
+function adminAuthed(req, url) {
+  if (!ADMIN_KEY) return null;
+  const k = url.searchParams.get('key');
+  if (k && tsEq(k, ADMIN_KEY)) return 'key';
+  const ck = /(?:^|;\s*)uy_admin=([a-f0-9]+)/.exec(req.headers.cookie || '');
+  if (ck && tsEq(ck[1], adminToken)) return 'cookie';
+  return null;
+}
+function admitAdmin(req, res, url, how) {
+  const au = adminAuthed(req, url);
+  if (!au) { if (how === 'html') html(res, 403, '<!DOCTYPE html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>권한 없음</title><p>운영자 비밀번호가 필요해요.</p>'); else json(res, 403, { error: 'forbidden' }); return false; }
+  if (au === 'key') res.setHeader('Set-Cookie', `uy_admin=${adminToken}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
+  return true;
+}
 const TOKEN_DAYS = 30;
 const usedIv = new Set();          // 한 번 쓴 본인인증 번호는 다시 못 씀
 const banned = new Set();          // 운영자가 이용 정지한 사람 (저장소에서 불러옴)
@@ -269,8 +291,25 @@ function json(res, code, obj) {
 // 예전 주소로 운영할 때: REDIRECT_TO에 새 주소를 넣으면 모든 접속을 새 주소로 넘깁니다
 const REDIRECT_TO = (process.env.REDIRECT_TO || '').replace(/\/+$/, '');
 
+const CSP = [
+  "default-src 'self'", "base-uri 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'self'",
+  "img-src 'self' data: blob: https:",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "script-src 'self' 'unsafe-inline' https://www.google.com https://www.gstatic.com https://cdn.portone.io https://*.portone.io https://pagead2.googlesyndication.com https://partner.googleadservices.com https://tpc.googlesyndication.com https://www.googletagservices.com",
+  "connect-src 'self' https://www.google.com https://*.portone.io https://pagead2.googlesyndication.com https://googleads.g.doubleclick.net",
+  "frame-src https://www.google.com https://*.portone.io https://googleads.g.doubleclick.net https://tpc.googlesyndication.com",
+].join('; ');
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  // 보안 헤더 (모든 응답)
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), interest-cohort=()');
+  res.setHeader('Content-Security-Policy', CSP);
+  // 운영자 화면은 비밀번호가 URL에 있을 수 있으니 리퍼러를 아예 보내지 않음(키 유출 방지)
+  res.setHeader('Referrer-Policy', url.pathname.startsWith('/admin') ? 'no-referrer' : 'strict-origin-when-cross-origin');
   if (REDIRECT_TO && /^https:\/\//.test(REDIRECT_TO)) {
     res.writeHead(301, { Location: REDIRECT_TO + url.pathname + url.search });
     return res.end();
@@ -335,7 +374,7 @@ const server = http.createServer(async (req, res) => {
 
   // 운영자: 전송된 사진 원본 보기 (메모리에 남아 있는 동안)
   if (req.method === 'GET' && url.pathname === '/admin/photo') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     const pp = photoStore.get(String(url.searchParams.get('id') || ''));
     if (!pp) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('사진 보관 기간이 지났어요'); }
     const mm = /^data:(image\/[a-z]+);base64,(.+)$/.exec(pp.data);
@@ -345,7 +384,7 @@ const server = http.createServer(async (req, res) => {
   }
   // 운영자: 진행 중 / 최근 대화 열람 (사진 포함)
   if (req.method === 'GET' && url.pathname === '/admin/watch') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return html(res, 403, '<!DOCTYPE html><meta charset="utf-8"><p>운영자 비밀번호가 필요해요.</p>');
+    if (!admitAdmin(req, res, url, 'html')) return;
     const live = [...convos.values()].filter(c => !c.ended).sort((a, b) => b.at - a.at);
     const ended = recentConvos.slice(0, 40);
     const saved = await store.convos(60);
@@ -353,17 +392,17 @@ const server = http.createServer(async (req, res) => {
   }
   // 운영자 이용정지: /admin/ban?key=비밀번호&cid=신고목록의cid
   if (req.method === 'GET' && url.pathname === '/admin/ban') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);
     if (!c) return json(res, 400, { error: 'cid' });
     banned.add(c); await store.ban(c);
     for (const x of users.values()) if (x.cid === c) { endChat(x, '상대의 연결이 끊어졌어요.'); unqueue(x.sid); send(x, 'banned', {}); }
-    if (url.searchParams.get('back')) { res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end(); }
+    if (url.searchParams.get('back')) { res.writeHead(303, { Location: '/admin' }); return res.end(); }
     return json(res, 200, { ok: true, banned: banned.size });
   }
   // 금지어 추가·삭제, 신고 확인 처리 (운영자 화면의 버튼이 부름)
   if (req.method === 'GET' && (url.pathname === '/admin/words' || url.pathname === '/admin/handle')) {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     if (url.pathname === '/admin/words') {
       const add = String(url.searchParams.get('add') || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 20);
       const del = String(url.searchParams.get('del') || '').slice(0, 20);
@@ -373,11 +412,11 @@ const server = http.createServer(async (req, res) => {
       const id = String(url.searchParams.get('id') || '').slice(0, 40);
       if (id) await store.handle(id);
     }
-    res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) + (url.pathname === '/admin/words' ? '#words' : '#reports') }); return res.end();
+    res.writeHead(303, { Location: '/admin' + (url.pathname === '/admin/words' ? '#words' : '#reports') }); return res.end();
   }
   // 백업 받기 / 복원하기
   if (url.pathname === '/admin/backup' || url.pathname === '/admin/restore') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     if (req.method === 'GET' && url.pathname === '/admin/backup') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="wooyeontalk-backup-${today()}.json"`, 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify(await store.exportAll()));
@@ -393,15 +432,15 @@ const server = http.createServer(async (req, res) => {
     }
   }
   if (req.method === 'GET' && url.pathname === '/admin/unban') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);
     banned.delete(c); await store.unban(c); await store.liftTempBan(c);
-    res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end();
+    res.writeHead(303, { Location: '/admin' }); return res.end();
   }
 
   // 운영자 화면: /admin?key=비밀번호 (통계, 신고, 이용정지)
   if (req.method === 'GET' && url.pathname === '/admin') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return html(res, 403, '<!DOCTYPE html><meta charset="utf-8"><title>권한 없음</title><p>운영자 비밀번호가 필요해요.</p>');
+    if (!admitAdmin(req, res, url, 'html')) return;
     const days = [];
     for (let i = 0; i < 14; i++) { const d = new Date(Date.now() + 9 * 3600e3 - i * 864e5).toISOString().slice(0, 10); days.push([d, await store.day(d)]); }
     const reps = await store.reports(100), bans = await store.banned(), k = encodeURIComponent(ADMIN_KEY);
@@ -411,7 +450,7 @@ const server = http.createServer(async (req, res) => {
 
   // 운영자 신고 열람: /admin/reports?key=비밀번호
   if (req.method === 'GET' && url.pathname === '/admin/reports') {
-    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    if (!admitAdmin(req, res, url, 'json')) return;
     const list = await store.reports(200);
     return json(res, 200, { count: list.length, reports: list });
   }
