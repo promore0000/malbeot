@@ -1,0 +1,128 @@
+// 저장소: KV_URL(Render Key Value, redis://...)이 있으면 그곳에, 없으면 서버 메모리에 저장합니다.
+// 외부 패키지 없이 Redis 프로토콜을 직접 씁니다.
+'use strict';
+const net = require('net');
+const tls = require('tls');
+
+function encode(args) {
+  let s = `*${args.length}\r\n`;
+  for (const a of args) { const b = Buffer.from(String(a)); s += `$${b.length}\r\n${b}\r\n`; }
+  return s;
+}
+
+// 응답 하나를 읽어 [값, 다음 위치]를 돌려줍니다. 데이터가 모자라면 null.
+function parse(buf, i) {
+  if (i >= buf.length) return null;
+  const end = buf.indexOf('\r\n', i);
+  if (end < 0) return null;
+  const t = String.fromCharCode(buf[i]), line = buf.toString('utf8', i + 1, end);
+  if (t === '+') return [line, end + 2];
+  if (t === '-') return [new Error(line), end + 2];
+  if (t === ':') return [Number(line), end + 2];
+  if (t === '$') {
+    const n = Number(line);
+    if (n < 0) return [null, end + 2];
+    if (buf.length < end + 2 + n + 2) return null;
+    return [buf.toString('utf8', end + 2, end + 2 + n), end + 2 + n + 2];
+  }
+  if (t === '*') {
+    const n = Number(line);
+    if (n < 0) return [null, end + 2];
+    const out = []; let j = end + 2;
+    for (let k = 0; k < n; k++) { const r = parse(buf, j); if (!r) return null; out.push(r[0]); j = r[1]; }
+    return [out, j];
+  }
+  return [new Error('bad reply'), buf.length];
+}
+
+class Redis {
+  constructor(url) {
+    this.url = new URL(url);
+    this.queue = []; this.buf = Buffer.alloc(0); this.up = false;
+    this.connect();
+  }
+  connect() {
+    const u = this.url, opts = { host: u.hostname, port: Number(u.port || 6379) };
+    const secure = u.protocol === 'rediss:';
+    const sock = this.sock = secure ? tls.connect({ ...opts, servername: u.hostname }) : net.connect(opts);
+    sock.setKeepAlive(true, 30000);
+    sock.on(secure ? 'secureConnect' : 'connect', () => {
+      this.up = true; this.buf = Buffer.alloc(0);
+      const waiting = this.queue.splice(0);
+      if (u.password) {
+        const auth = u.username ? ['AUTH', decodeURIComponent(u.username), decodeURIComponent(u.password)] : ['AUTH', decodeURIComponent(u.password)];
+        this.queue.push({ ok() {}, no(e) { console.error('store auth:', e.message); } });
+        sock.write(encode(auth));
+      }
+      for (const q of waiting) { this.queue.push(q); sock.write(q.raw); }
+    });
+    sock.on('data', d => {
+      this.buf = Buffer.concat([this.buf, d]);
+      let r;
+      while (this.queue.length && (r = parse(this.buf, 0))) {
+        this.buf = this.buf.subarray(r[1]);
+        const q = this.queue.shift();
+        r[0] instanceof Error ? q.no(r[0]) : q.ok(r[0]);
+      }
+    });
+    sock.on('error', e => console.error('store:', e.message));
+    sock.on('close', () => {
+      this.up = false;
+      for (const q of this.queue.splice(0)) q.no(new Error('disconnected'));
+      setTimeout(() => this.connect(), 2000);
+    });
+  }
+  cmd(...args) {
+    return new Promise((ok, no) => {
+      const q = { ok, no, raw: encode(args) };
+      if (!this.up) return no(new Error('not connected'));
+      this.queue.push(q);
+      this.sock.write(q.raw);
+      setTimeout(() => { if (this.queue.includes(q)) this.sock.destroy(); }, 5000);
+    });
+  }
+}
+
+// 메모리 저장소: Redis와 같은 모양의 명령 몇 가지만 흉내 냅니다.
+class Memory {
+  constructor() { this.m = new Map(); }
+  async cmd(c, k, ...a) {
+    const m = this.m; c = c.toUpperCase();
+    if (c === 'LPUSH') { const l = m.get(k) || []; l.unshift(...a.reverse()); m.set(k, l); return l.length; }
+    if (c === 'LTRIM') { const l = m.get(k) || []; m.set(k, l.slice(+a[0], +a[1] + 1)); return 'OK'; }
+    if (c === 'LRANGE') { const l = m.get(k) || []; return l.slice(+a[0], +a[1] < 0 ? undefined : +a[1] + 1); }
+    if (c === 'SADD') { const s = m.get(k) || new Set(); a.forEach(x => s.add(String(x))); m.set(k, s); return 1; }
+    if (c === 'SREM') { const s = m.get(k) || new Set(); a.forEach(x => s.delete(String(x))); return 1; }
+    if (c === 'SMEMBERS') return [...(m.get(k) || [])];
+    if (c === 'HINCRBY') { const h = m.get(k) || {}; h[a[0]] = (+h[a[0]] || 0) + +a[1]; m.set(k, h); return h[a[0]]; }
+    if (c === 'HSET') { const h = m.get(k) || {}; for (let i = 0; i < a.length; i += 2) h[a[i]] = String(a[i + 1]); m.set(k, h); return 1; }
+    if (c === 'HGETALL') { const h = m.get(k) || {}; return Object.entries(h).flat().map(String); }
+    if (c === 'PFADD') { const s = m.get(k) || new Set(); a.forEach(x => s.add(x)); m.set(k, s); return 1; }
+    if (c === 'PFCOUNT') return (m.get(k) || new Set()).size;
+    if (c === 'EXPIRE') return 1;
+    return null;
+  }
+}
+
+function createStore(url) {
+  const db = url ? new Redis(url) : new Memory();
+  const run = (...a) => db.cmd(...a).catch(e => { console.error('store:', e.message); return null; });
+  const hash = arr => { const o = {}; if (Array.isArray(arr)) for (let i = 0; i < arr.length; i += 2) o[arr[i]] = Number(arr[i + 1]) || 0; return o; };
+  const DAY_TTL = 400 * 86400;
+  return {
+    kind: url ? 'kv' : 'memory',
+    async addReport(rep) { await run('LPUSH', 'uy:reports', JSON.stringify(rep)); await run('LTRIM', 'uy:reports', 0, 999); },
+    async reports(n = 200) { const l = await run('LRANGE', 'uy:reports', 0, n - 1); return (l || []).map(s => { try { return JSON.parse(s); } catch (e) { return null; } }).filter(Boolean); },
+    async ban(cid) { await run('SADD', 'uy:banned', cid); },
+    async unban(cid) { await run('SREM', 'uy:banned', cid); },
+    async banned() { return (await run('SMEMBERS', 'uy:banned')) || []; },
+    async count(day, field, by = 1) { const k = 'uy:stats:' + day; await run('HINCRBY', k, field, by); run('EXPIRE', k, DAY_TTL); },
+    async setMax(day, field, v) { const k = 'uy:stats:' + day; const cur = hash(await run('HGETALL', k)); if (!(cur[field] >= v)) await run('HSET', k, field, v); },
+    async visitor(day, cid) { const k = 'uy:uv:' + day; await run('PFADD', k, cid); run('EXPIRE', k, DAY_TTL); },
+    async day(day) { const s = hash(await run('HGETALL', 'uy:stats:' + day)); s.visitors = Number(await run('PFCOUNT', 'uy:uv:' + day)) || 0; return s; },
+    async rate(cid, good) { const k = 'uy:manner:' + cid; await run('HINCRBY', k, good ? 'up' : 'down', 1); run('EXPIRE', k, 180 * 86400); },
+    async manner(cid) { const h = hash(await run('HGETALL', 'uy:manner:' + cid)); return { up: h.up || 0, down: h.down || 0 }; },
+  };
+}
+
+module.exports = { createStore };

@@ -5,18 +5,27 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createStore } = require('./store');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_KEY = process.env.ADMIN_KEY || '';          // 신고 열람용 비밀번호 (꼭 설정하세요)
-const REPORT_FILE = process.env.REPORT_FILE || path.join(__dirname, 'reports.jsonl');
 const SITE_URL = (process.env.SITE_URL || 'https://wooyeontalk.onrender.com').replace(/\/+$/, '');
 // 구글 Search Console 소유권 확인 코드 (HTML 태그 방식의 content 값만)
 const VERIFY = (process.env.GOOGLE_SITE_VERIFICATION || '').replace(/[^A-Za-z0-9_\-]/g, '');
+// 구글 애드센스 (승인 후 두 값을 넣으면 입장 화면 아래에만 광고가 나옵니다. 대화 중에는 나오지 않습니다)
+const AD_CLIENT = /^ca-pub-\d{10,20}$/.test(process.env.ADSENSE_CLIENT || '') ? process.env.ADSENSE_CLIENT : '';
+const AD_SLOT = /^\d{6,20}$/.test(process.env.ADSENSE_SLOT || '') ? process.env.ADSENSE_SLOT : '';
+const ADS_ON = !!(AD_CLIENT && AD_SLOT);
 const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
   .split('%%SITE_URL%%').join(SITE_URL)
-  .replace('%%VERIFY%%', VERIFY ? `<meta name="google-site-verification" content="${VERIFY}">` : '');
+  .replace('%%VERIFY%%', VERIFY ? `<meta name="google-site-verification" content="${VERIFY}">` : '')
+  .replace('%%ADS_HEAD%%', ADS_ON ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${AD_CLIENT}" crossorigin="anonymous"></script>` : '')
+  .replace('%%AD_SLOT%%', ADS_ON ? `<div class="ad"><ins class="adsbygoogle" style="display:block" data-ad-client="${AD_CLIENT}" data-ad-slot="${AD_SLOT}" data-ad-format="auto" data-full-width-responsive="true"></ins><script>(adsbygoogle=window.adsbygoogle||[]).push({});</script></div>` : '');
+const PAGES = require('./pages')({ SITE_URL, OPERATOR: process.env.OPERATOR_NAME || '', CONTACT: process.env.OPERATOR_EMAIL || '', IV_ON: !!(process.env.PORTONE_STORE_ID && process.env.PORTONE_CHANNEL_KEY && process.env.PORTONE_API_SECRET) });
 const ROBOTS = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /events\n\nSitemap: ${SITE_URL}/sitemap.xml\n`;
-const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n</urlset>\n`;
+const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${SITE_URL}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n  <url><loc>${SITE_URL}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n</urlset>\n`;
+const store = createStore(process.env.KV_URL || '');
+const today = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 
 // 휴대폰 본인인증 (포트원 V2). 세 값을 모두 넣으면 켜지고, 하나라도 없으면 지금처럼 체크박스로 확인합니다.
 const PO_STORE = process.env.PORTONE_STORE_ID || '';
@@ -27,7 +36,7 @@ const IV_ON = !!(PO_STORE && PO_CHANNEL && PO_SECRET);
 const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_DAYS = 30;
 const usedIv = new Set();          // 한 번 쓴 본인인증 번호는 다시 못 씀
-const banned = new Set();          // 운영자가 이용 정지한 사람 (서버 재시작 시 초기화)
+const banned = new Set();          // 운영자가 이용 정지한 사람 (저장소에서 불러옴)
 
 const b64 = s => Buffer.from(s).toString('base64url');
 const sign = s => crypto.createHmac('sha256', TOKEN_SECRET).update(s).digest('base64url');
@@ -74,6 +83,8 @@ const users = new Map();
 // cid(브라우저 하나, 재접속해도 유지) → 차단한 cid 목록
 const blocks = new Map();
 const queue = []; // 대기 중인 sid
+store.banned().then(l => l.forEach(c => banned.add(c)));
+let peakDay = '', peak = 0;
 const ipConns = new Map();
 
 function clean(t) {
@@ -120,8 +131,12 @@ function match() {
     const log = [];
     a.partner = b.sid; b.partner = a.sid; a.pair = b.pair = { id: pairId, log };
     a.state = b.state = 'chat';
-    send(a, 'matched', { nick: b.nick, tag: b.tag });
-    send(b, 'matched', { nick: a.nick, tag: a.tag });
+    a.rateFor = b.rateFor = null;
+    store.count(today(), 'matches');
+    Promise.all([store.manner(a.cid), store.manner(b.cid)]).then(([ma, mb]) => {
+      send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb });
+      send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma });
+    });
   }
 }
 
@@ -129,8 +144,11 @@ function endChat(u, reason) {
   if (!u || !u.partner) return;
   const p = users.get(u.partner);
   u.last = p ? p.cid : null;
+  const pid = u.pair && u.pair.id, talked = !!(u.pair && u.pair.log.length);
+  u.rateFor = p && talked ? { cid: p.cid, pid } : null;
   u.partner = null; u.pair = null; u.state = 'idle';
   if (p) {
+    p.rateFor = talked ? { cid: u.cid, pid } : null;
     p.last = u.cid; p.partner = null; p.pair = null; p.state = 'idle';
     send(p, 'ended', { reason });
   }
@@ -138,10 +156,24 @@ function endChat(u, reason) {
 
 function stats() {
   const online = users.size, waiting = queue.length;
+  const d = today();
+  if (d !== peakDay) { peakDay = d; peak = 0; }
+  if (online > peak) { peak = online; store.setMax(d, 'peak', peak); }
   for (const u of users.values()) send(u, 'stats', { online, waiting });
 }
 setInterval(stats, 3000);
 setInterval(() => { for (const u of users.values()) if (u.res) u.res.write(': ping\n\n'); }, 20000);
+
+// 무료 서버가 잠들지 않도록 10분마다 자기 주소로 접속합니다 (Render에서만, KEEPALIVE=off로 끌 수 있음)
+const REDIRECTING = !!process.env.REDIRECT_TO;
+if (process.env.RENDER && !REDIRECTING && process.env.KEEPALIVE !== 'off') {
+  setInterval(() => { fetch(SITE_URL + '/healthz').catch(() => {}); }, 10 * 60 * 1000);
+}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function html(res, code, body) {
+  res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
 
 function readBody(req) {
   return new Promise((ok, no) => {
@@ -170,6 +202,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
     return res.end(INDEX);
   }
+  if (req.method === 'GET' && url.pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('ok'); }
+  if (req.method === 'GET' && (url.pathname === '/terms' || url.pathname === '/privacy')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(PAGES[url.pathname.slice(1)]);
+  }
   if (req.method === 'GET' && url.pathname === '/robots.txt') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end(ROBOTS);
@@ -194,6 +231,7 @@ const server = http.createServer(async (req, res) => {
     const u = { sid, cid, ip, res, verified: !!tok, state: 'idle', partner: null, pair: null, nick: '', tag: TAGS[0], lastMsg: 0, last: null };
     users.set(sid, u);
     send(u, 'stats', { online: users.size, waiting: queue.length });
+    store.visitor(today(), cid); store.count(today(), 'visits');
     req.on('close', () => {
       endChat(u, '상대의 연결이 끊어졌어요.');
       unqueue(sid); users.delete(sid);
@@ -212,17 +250,32 @@ const server = http.createServer(async (req, res) => {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
     const c = String(url.searchParams.get('cid') || '').slice(0, 80);
     if (!c) return json(res, 400, { error: 'cid' });
-    banned.add(c);
+    banned.add(c); await store.ban(c);
     for (const x of users.values()) if (x.cid === c) { endChat(x, '상대의 연결이 끊어졌어요.'); unqueue(x.sid); send(x, 'banned', {}); }
+    if (url.searchParams.get('back')) { res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end(); }
     return json(res, 200, { ok: true, banned: banned.size });
+  }
+  if (req.method === 'GET' && url.pathname === '/admin/unban') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
+    const c = String(url.searchParams.get('cid') || '').slice(0, 80);
+    banned.delete(c); await store.unban(c);
+    res.writeHead(303, { Location: '/admin?key=' + encodeURIComponent(ADMIN_KEY) }); return res.end();
+  }
+
+  // 운영자 화면: /admin?key=비밀번호 (통계, 신고, 이용정지)
+  if (req.method === 'GET' && url.pathname === '/admin') {
+    if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return html(res, 403, '<!DOCTYPE html><meta charset="utf-8"><title>권한 없음</title><p>운영자 비밀번호가 필요해요.</p>');
+    const days = [];
+    for (let i = 0; i < 14; i++) { const d = new Date(Date.now() + 9 * 3600e3 - i * 864e5).toISOString().slice(0, 10); days.push([d, await store.day(d)]); }
+    const reps = await store.reports(100), bans = await store.banned(), k = encodeURIComponent(ADMIN_KEY);
+    return html(res, 200, require('./pages').admin({ esc, days, reps, bans, k, online: users.size, waiting: queue.length, storeKind: store.kind, IV_ON, ADS_ON }));
   }
 
   // 운영자 신고 열람: /admin/reports?key=비밀번호
   if (req.method === 'GET' && url.pathname === '/admin/reports') {
     if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) return json(res, 403, { error: 'forbidden' });
-    let lines = [];
-    try { lines = fs.readFileSync(REPORT_FILE, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) {}
-    return json(res, 200, { count: lines.length, reports: lines.slice(-200).reverse() });
+    const list = await store.reports(200);
+    return json(res, 200, { count: list.length, reports: list });
   }
 
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return json(res, 404, { error: 'not found' });
@@ -270,6 +323,7 @@ const server = http.createServer(async (req, res) => {
     u.pair.log.push({ from: u.nick, cid: u.cid, text, at: now });
     if (u.pair.log.length > 40) u.pair.log.shift();
     send(p, 'msg', { text });
+    store.count(today(), 'messages');
     return json(res, 200, { ok: true, text });
   }
   if (act === 'typing') { if (p) send(p, 'typing', { on: !!body.on }); return json(res, 200, { ok: true }); }
@@ -278,9 +332,16 @@ const server = http.createServer(async (req, res) => {
     block(u, p);
     if (act === 'report') {
       const rep = { at: new Date().toISOString(), reason: clean(body.reason).slice(0, 30), reporter: { nick: u.nick, cid: u.cid, ip: u.ip }, target: { nick: p.nick, cid: p.cid, ip: p.ip }, log: u.pair.log.slice(-20) };
-      fs.appendFile(REPORT_FILE, JSON.stringify(rep) + '\n', () => {});
+      store.addReport(rep); store.count(today(), 'reports');
     }
     endChat(u, '상대가 대화를 끝냈어요.');
+    return json(res, 200, { ok: true });
+  }
+  if (act === 'rate') {
+    const r = u.rateFor;
+    if (!r) return json(res, 409, { error: 'nothing to rate' });
+    u.rateFor = null;
+    await store.rate(r.cid, body.good === true);
     return json(res, 200, { ok: true });
   }
   return json(res, 404, { error: 'unknown' });

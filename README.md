@@ -9,6 +9,9 @@
 | `server.js` | 서버 (매칭, 메시지 전달, 금지어·연락처 가림, 신고·차단) |
 | `public/index.html` | 사용자가 보는 화면 |
 | `package.json` | 실행 방법 (`npm start`) |
+| `store.js` | 신고·이용정지·통계·매너 평가 저장 (Render Key Value 또는 메모리) |
+| `pages.js` | 이용약관, 개인정보처리방침, 운영자 화면 |
+| `docs/수익화-계획.md` | 광고·유료 기능 계획 |
 
 ## 1. 내 컴퓨터에서 먼저 실행해 보기 (선택)
 
@@ -75,3 +78,22 @@
 - 이름, 생년월일, 전화번호는 저장하지 않습니다. 같은 사람인지 알아보기 위한 암호화된 번호만 사용합니다.
 - 한 번 인증하면 30일 동안 다시 인증하지 않아도 됩니다.
 - 신고 목록의 `target.cid` 값으로 `/admin/ban?key=ADMIN_KEY&cid=값` 에 접속하면 그 사람을 이용정지할 수 있습니다. 현재는 서버가 다시 시작되면 정지 목록이 초기화됩니다.
+
+## 7. 운영자 화면과 설정값 모음
+
+- 운영자 화면: `https://wooyeontalk.onrender.com/admin?key=ADMIN_KEY` (최근 14일 통계, 신고 목록, 이용정지/해제 버튼)
+- 서버 잠들기 방지: Render에서 실행되면 10분마다 자기 주소에 접속합니다. 끄려면 `KEEPALIVE=off`.
+
+| 환경 변수 | 용도 |
+|---|---|
+| `ADMIN_KEY` | 운영자 화면 비밀번호 |
+| `SITE_URL` | 사이트 주소 (도메인 연결 시 변경) |
+| `KV_URL` | Render Key Value 내부 주소. 없으면 서버 메모리에 저장 |
+| `OPERATOR_NAME`, `OPERATOR_EMAIL` | 이용약관·개인정보처리방침에 들어갈 운영자 이름과 연락처 |
+| `ADSENSE_CLIENT`, `ADSENSE_SLOT` | 애드센스 승인 후 광고 표시 |
+| `PORTONE_*`, `SESSION_SECRET` | 휴대폰 본인인증 |
+| `GOOGLE_SITE_VERIFICATION` | Search Console 소유권 확인 |
+| `REDIRECT_TO` | 이 서버를 예전 주소용으로 쓸 때, 모든 접속을 넘길 새 주소 |
+
+- 이용약관과 개인정보처리방침은 일반적인 초안입니다. 정식 운영 전에 전문가 검토를 받으세요.
+- Render 무료 Key Value는 디스크에 저장하지 않아서, 저장소 자체가 다시 시작되면 기록이 사라질 수 있습니다. 웹 서버가 잠들거나 다시 배포되는 것과는 상관없이 유지됩니다.
