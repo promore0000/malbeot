@@ -1,0 +1,9 @@
+{
+  "name": "malbeot-random-chat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "말벗 랜덤채팅 (외부 패키지 없음)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

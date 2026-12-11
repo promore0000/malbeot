@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>말벗 랜덤채팅</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 가볍고 따뜻한 동네 수다, 그러나 안전 규칙은 분명하게
+   IDEA: 공중전화처럼 '연결'되는 순간 — 두 말풍선이 만나는 신호
+   PICTURE: 대기 화면의 두 원이 가운데로 끌려오는 애니메이션, 채팅창 자체
+   COLOUR and TYPE: 흰 바탕, 코랄 #ff5a3c 띠, 노랑 #ffd166 포인트, 먹색 글자 / Do Hyeon + Noto Sans KR
+   LAYOUT: 상단 코랄 띠(브랜드·접속자), 가운데 720px 앱 패널 하나 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#17110f);--ink:light-dark(#1d1a19,#f6efec);--mute:light-dark(#6d6461,#b3a7a2);--line:light-dark(#eee4e0,#3a2e2a);--card:light-dark(#fbf6f4,#221a17);--coral:#ff5a3c;--sun:#ffd166;--mine:light-dark(#ff5a3c,#ff6a4f);--theirs:light-dark(#f2ebe8,#2d2320)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Do Hyeon","Noto Sans KR",sans-serif;font-weight:400;line-height:1.05;margin:0;text-wrap:balance}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:0;padding:0 18px;cursor:pointer;font-weight:600}
+button:focus-visible,input:focus-visible,label:focus-within{outline:3px solid var(--sun);outline-offset:2px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--coral);color:#fff;padding:22px max(5vw,16px) 26px}
+.top .in{max-width:760px;margin:auto;display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-end;justify-content:space-between}
+.top h1{font-size:clamp(40px,8vw,52px)}
+.top p{margin:4px 0 0;opacity:.92}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#fff;color:#1d1a19;border-radius:99px;padding:6px 14px;font-weight:600;font-size:15px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#9aa0a6}.dot.on{background:#1fbf6b}
+.proto{font-size:13px;background:var(--sun);color:#1d1a19;border-radius:6px;padding:2px 8px;font-weight:600;margin-left:6px;vertical-align:middle;font-family:"Noto Sans KR",sans-serif}
+</style>
+<header class="top"><div class="in">
+  <div><h1>말벗 <span class="proto">테스트 운영</span></h1><p>지금 접속한 누군가와 1:1로 이야기해요</p></div>
+  <span class="pill"><span class="dot" id="dot"></span><span id="online">연결 중…</span></span>
+</div></header>
+
+<style>
+main{max-width:760px;margin:0 auto;padding:clamp(18px,3vw,32px) max(4vw,14px) 40px}
+.note{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;font-size:14px;color:var(--mute);margin-bottom:16px}
+.note.warn{border-color:var(--coral);color:var(--ink)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:clamp(18px,3vw,28px)}
+.panel h2{font-size:clamp(28px,5vw,36px);margin-bottom:6px}
+.lbl{display:block;font-weight:600;margin:20px 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row input[type=text]{flex:1 1 200px;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-size:16px}
+.ghost{background:transparent;border:1px solid var(--line)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips label{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:15px}
+.chips input{position:absolute;opacity:0;pointer-events:none}
+.chips label:has(input:checked){background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.rules{margin:20px 0 0;padding:14px 16px 14px 34px;border-radius:14px;background:var(--bg);border:1px solid var(--line);font-size:14.5px}
+.rules li{margin:3px 0}
+.agree{display:flex;gap:10px;align-items:flex-start;margin:16px 0 20px;font-size:15px;cursor:pointer;border-radius:8px}
+.agree input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--coral);flex:none}
+.go{background:var(--coral);color:#fff;width:100%;min-height:54px;font-size:18px}
+.go:disabled{opacity:.45;cursor:not-allowed}
+</style>
+<main>
+  <div class="note warn hide" id="noRoom">서버와 연결이 끊어졌어요. 잠시 후 자동으로 다시 연결해요.</div>
+
+  <section class="panel" id="gate">
+    <h2>대화를 시작해 볼까요</h2>
+    <p style="margin:0;color:var(--mute)">이름도 사진도 필요 없어요. 닉네임만 정하면 바로 연결돼요.</p>
+    <label class="lbl" for="nick">닉네임</label>
+    <div class="row"><input type="text" id="nick" maxlength="12" autocomplete="off"><button class="ghost" id="reroll" type="button">다시 뽑기</button></div>
+    <span class="lbl" id="tagLbl">이야기하고 싶은 주제</span>
+    <div class="chips" id="tags" role="radiogroup" aria-labelledby="tagLbl"></div>
+    <ul class="rules">
+      <li>만 19세 이상만 이용할 수 있어요.</li>
+      <li>전화번호, 카톡 아이디, 주소 같은 개인정보는 주고받지 마세요. 자동으로 가려져요.</li>
+      <li>욕설, 음란한 대화, 만남 유도, 혐오 표현은 금지예요.</li>
+      <li>대화 내용은 저장되지 않아요. 신고할 때만 최근 대화가 운영자에게 전달돼요.</li>
+    </ul>
+    <label class="agree"><input type="checkbox" id="agree"><span>만 19세 이상이며 위 이용 규칙에 동의합니다.</span></label>
+    <button class="go" id="start" disabled>상대 찾기</button>
+  </section>
+
+<style>
+.wait{text-align:center;padding-block:40px}
+.meet{position:relative;height:150px;max-width:340px;margin:0 auto 18px}
+.meet span{position:absolute;top:35px;width:80px;height:80px;border-radius:50% 50% 50% 12px;background:var(--coral);box-shadow:0 10px 0 -2px rgba(0,0,0,.12)}
+.meet span:last-child{background:var(--sun);border-radius:50% 50% 12px 50%;right:0;animation:r 2.4s ease-in-out infinite}
+.meet span:first-child{left:0;animation:l 2.4s ease-in-out infinite}
+@keyframes l{50%{transform:translateX(90px)}}@keyframes r{50%{transform:translateX(-90px)}}
+.wait p{color:var(--mute);margin:8px 0 22px}
+</style>
+  <section class="panel wait hide" id="wait">
+    <div class="meet" aria-hidden="true"><span></span><span></span></div>
+    <h2>대화 상대를 찾고 있어요</h2>
+    <p id="waitInfo">잠시만 기다려 주세요</p>
+    <button class="ghost" id="cancel">그만 찾기</button>
+  </section>
+
+<style>
+.chat{padding:0;display:flex;flex-direction:column;height:min(72vh,640px);min-height:440px;overflow:hidden}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 12px 10px 18px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.who{flex:1 1 140px}.who b{display:block;font-size:17px}.who small{color:var(--mute);font-size:13px}
+.bar button{min-height:40px;padding:0 12px;font-size:14px}
+.warnb{background:transparent;color:var(--coral);border:1px solid var(--coral)}
+.log{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:6px;background:var(--bg)}
+.m{max-width:78%;padding:9px 14px;border-radius:18px;overflow-wrap:anywhere;white-space:pre-wrap}
+.m.me{align-self:flex-end;background:var(--mine);color:#fff;border-bottom-right-radius:6px}
+.m.them{align-self:flex-start;background:var(--theirs);border-bottom-left-radius:6px}
+.m.sys{align-self:center;background:transparent;color:var(--mute);font-size:13.5px;text-align:center}
+.typing{font-size:13px;color:var(--mute);padding:0 18px 6px;min-height:20px;background:var(--bg)}
+.send{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line)}
+.send input{flex:1;min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 14px;font-size:16px}
+.send button{background:var(--coral);color:#fff}
+.after{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.after button{flex:1 1 160px}
+</style>
+  <section class="panel chat hide" id="chat">
+    <div class="bar">
+      <div class="who"><b id="pNick">상대</b><small id="pTag"></small></div>
+      <button class="warnb" id="reportBtn">신고</button>
+      <button class="ghost" id="blockBtn">차단</button>
+      <button class="ghost" id="nextBtn">다음 상대</button>
+      <button class="ghost" id="leaveBtn">나가기</button>
+    </div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <div class="typing" id="typing"></div>
+    <form class="send" id="sendForm"><input id="msg" maxlength="150" autocomplete="off" placeholder="메시지를 입력하세요 (150자)" aria-label="메시지"><button>보내기</button></form>
+    <div class="after hide" id="after"><button class="go" id="again" style="width:auto">새 상대 찾기</button><button class="ghost" id="home">처음으로</button></div>
+  </section>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;padding:16px;z-index:9}
+.dlg{background:var(--bg);border-radius:18px;padding:22px;max-width:420px;width:100%}
+.dlg h2{font-size:28px;margin-bottom:8px}
+.dlg label{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}
+.dlg input{width:20px;height:20px;accent-color:var(--coral)}
+.dlg .row{margin-top:14px}.dlg .row button{flex:1}
+</style>
+  <div class="ov hide" id="ov"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="rT">
+    <h2 id="rT">이 상대를 신고할까요?</h2>
+    <p style="margin:0 0 8px;color:var(--mute);font-size:14.5px">신고하면 최근 대화가 운영자에게 전달되고, 이 상대와는 다시 연결되지 않아요.</p>
+    <div id="reasons"></div>
+    <div class="row"><button class="ghost" id="rNo">취소</button><button class="go" id="rYes" style="min-height:44px;font-size:16px">신고하기</button></div>
+  </div></div>
+</main>
+
+<script>
+{
+const $=s=>document.getElementById(s);
+const TAGS=['아무 얘기','음악','게임','고민 상담','영화·드라마','공부·일'];
+const ADJ=['조용한','수다쟁이','졸린','배고픈','다정한','엉뚱한','느긋한','반짝이는','용감한','심심한'];
+const ANI=['고래','수달','너구리','펭귄','고양이','여우','판다','다람쥐','부엉이','강아지'];
+const REASONS=['욕설·괴롭힘','음란한 대화','만남·연락처 요구','미성년자로 보임','광고·스팸','기타'];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const uid=()=>(crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36)+Math.random().toString(36).slice(2));
+let cid='';try{cid=localStorage.getItem('mb-cid')||'';if(!cid){cid=uid();localStorage.setItem('mb-cid',cid)}}catch(e){cid=uid()}
+let sid=uid(),es=null,up=false,st='gate',nick='',tag=TAGS[0],pNick='',typT=0,lastSend=0;
+
+async function api(act,data){
+  try{const r=await fetch('/api/'+act,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sid,...data})});return await r.json()}
+  catch(e){return {error:'net'}}
+}
+function connect(){
+  if(es)es.close();
+  sid=uid();es=new EventSource('/events?sid='+sid+'&cid='+cid);
+  es.onopen=()=>{up=true;$('dot').classList.add('on');$('noRoom').classList.add('hide');canStart()};
+  es.onerror=()=>{
+    up=false;$('dot').classList.remove('on');$('noRoom').classList.remove('hide');canStart();
+    if(st==='chat'){end('연결이 끊어졌어요.')}else if(st==='wait'){st='gate';show()}
+    if(es.readyState===2)setTimeout(connect,3000);
+  };
+  es.addEventListener('stats',e=>{const d=JSON.parse(e.data);$('online').textContent=`지금 ${+d.online||0}명 접속`;
+    $('waitInfo').textContent=(+d.waiting)>1?`대기 중인 사람 ${+d.waiting}명 · 곧 연결돼요`:'아직 기다리는 사람이 없어요. 다른 사람이 들어오면 바로 연결해 드릴게요.'});
+  es.addEventListener('matched',e=>{const d=JSON.parse(e.data);st='chat';pNick=String(d.nick||'익명');
+    $('pNick').textContent=pNick;$('pTag').textContent=d.tag?'관심 주제: '+d.tag:'';$('log').textContent='';$('typing').textContent='';
+    sys(`${pNick}님과 연결됐어요. 반갑게 인사해 보세요.`);show();$('msg').focus()});
+  es.addEventListener('msg',e=>{const d=JSON.parse(e.data);if(st==='chat'){add('them',String(d.text||''));$('typing').textContent=''}});
+  es.addEventListener('typing',e=>{const d=JSON.parse(e.data);$('typing').textContent=d.on&&st==='chat'?`${pNick}님이 입력 중…`:''});
+  es.addEventListener('ended',e=>{const d=JSON.parse(e.data);end(String(d.reason||'대화가 끝났어요.'))});
+}
+
+$('nick').value=pick(ADJ)+' '+pick(ANI);
+$('reroll').onclick=()=>{$('nick').value=pick(ADJ)+' '+pick(ANI)};
+$('tags').innerHTML=TAGS.map((t,i)=>`<label><input type="radio" name="tag" value="${i}"${i?'':' checked'}>${t}</label>`).join('');
+$('tags').onchange=e=>{tag=TAGS[+e.target.value]||TAGS[0]};
+const canStart=()=>{$('start').disabled=!($('agree').checked&&up)};
+$('agree').onchange=canStart;
+$('start').onclick=()=>{nick=$('nick').value.trim().slice(0,12)||pick(ADJ)+' '+pick(ANI);startWait()};
+$('cancel').onclick=()=>{api('cancel');st='gate';show()};
+
+function show(){
+  $('gate').classList.toggle('hide',st!=='gate');
+  $('wait').classList.toggle('hide',st!=='wait');
+  $('chat').classList.toggle('hide',st!=='chat'&&st!=='ended');
+  $('sendForm').classList.toggle('hide',st!=='chat');
+  $('after').classList.toggle('hide',st!=='ended');
+  for(const b of ['reportBtn','blockBtn','nextBtn','leaveBtn'])$(b).disabled=st!=='chat';
+}
+async function startWait(){
+  st='wait';show();
+  const r=await api('join',{nick,tag,adult:true});
+  if(r.error){st='gate';show();$('noRoom').classList.remove('hide')}
+}
+function add(who,txt){const d=document.createElement('div');d.className='m '+who;d.textContent=txt;$('log').append(d);$('log').scrollTop=$('log').scrollHeight}
+const sys=t=>add('sys',t);
+function end(msg){if(st!=='chat')return;st='ended';$('typing').textContent='';sys(msg);show()}
+
+$('sendForm').onsubmit=async e=>{
+  e.preventDefault();if(st!=='chat')return;
+  const txt=$('msg').value.trim();if(!txt)return;
+  const now=Date.now();if(now-lastSend<650)return;lastSend=now;
+  $('msg').value='';
+  const r=await api('send',{text:txt});
+  if(r.ok)add('me',String(r.text));else if(r.error!=='slow')sys('메시지를 보내지 못했어요.');
+};
+$('msg').oninput=()=>{
+  if(st!=='chat')return;
+  if(!typT)api('typing',{on:true});
+  clearTimeout(typT);typT=setTimeout(()=>{typT=0;api('typing',{on:false})},2500);
+};
+$('leaveBtn').onclick=()=>{api('leave');end('대화를 끝냈어요.')};
+$('nextBtn').onclick=async()=>{await api('leave');end('대화를 끝냈어요.');startWait()};
+$('blockBtn').onclick=()=>{api('block');end('차단했어요. 이 상대와는 다시 연결되지 않아요.')};
+$('again').onclick=startWait;
+$('home').onclick=()=>{st='gate';show()};
+
+$('reasons').innerHTML=REASONS.map((r,i)=>`<label><input type="radio" name="rr" value="${i}"${i?'':' checked'}>${r}</label>`).join('');
+$('reportBtn').onclick=()=>{$('ov').classList.remove('hide');$('rNo').focus()};
+$('rNo').onclick=()=>$('ov').classList.add('hide');
+$('rYes').onclick=async()=>{
+  $('ov').classList.add('hide');if(st!=='chat')return;
+  const i=+(document.querySelector('input[name=rr]:checked')||{}).value||0;
+  const r=await api('report',{reason:REASONS[i]||'기타'});
+  end('신고했어요. 이 상대와는 다시 연결되지 않아요.');
+  if(r.ok)sys('신고가 운영자에게 전달됐어요.');
+};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('ov').classList.add('hide')});
+window.addEventListener('pagehide',()=>{try{navigator.sendBeacon('/api/leave',new Blob([JSON.stringify({sid})],{type:'application/json'}))}catch(e){}});
+
+show();connect();
+}
+</script>
+</body>
+</html>
