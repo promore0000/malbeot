@@ -101,6 +101,14 @@
 | `GOOGLE_SITE_VERIFICATION` | Search Console 소유권 확인 |
 | `REDIRECT_TO` | 이 서버를 예전 주소용으로 쓸 때, 모든 접속을 넘길 새 주소 |
 | `MONITOR` | 대화·사진 운영자 열람. 기본 켜짐. 끄려면 `off` |
+| `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET` | 입장 시 로봇 확인(구글 reCAPTCHA v2 체크박스). 두 값을 넣으면 켜짐 |
 
 - 이용약관과 개인정보처리방침은 일반적인 초안입니다. 정식 운영 전에 전문가 검토를 받으세요.
 - Render 무료 Key Value는 디스크에 저장하지 않아서, 저장소 자체가 다시 시작되면 기록이 사라질 수 있습니다. 웹 서버가 잠들거나 다시 배포되는 것과는 상관없이 유지됩니다.
+
+## 8. 로봇 확인(reCAPTCHA) 켜기
+
+1. https://www.google.com/recaptcha/admin/create 에 구글 계정으로 들어갑니다.
+2. 유형은 **reCAPTCHA v2 → "로봇이 아닙니다" 체크박스**를 고르고, 도메인에 `wooyeontalk.onrender.com`을 넣습니다.
+3. 받은 **사이트 키**는 `RECAPTCHA_SITE_KEY`, **비밀 키**는 `RECAPTCHA_SECRET`으로 Render 환경 변수에 넣습니다.
+4. 넣으면 입장 화면에 "보안 확인"이 생기고, 이용약관·개인정보처리방침에도 자동으로 해당 내용이 들어갑니다.

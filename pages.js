@@ -1,6 +1,5 @@
 // 이용약관, 개인정보처리방침, 운영자 화면
 'use strict';
-const EFFECTIVE = '2026년 12월 11일';
 
 const CSS = `:root{color-scheme:light dark;--bg:light-dark(#fff,#17110f);--ink:light-dark(#1d1a19,#f6efec);--mute:light-dark(#6d6461,#b3a7a2);--line:light-dark(#eee4e0,#3a2e2a);--card:light-dark(#fbf6f4,#221a17);--coral:#ff5a3c}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Sans KR",system-ui,sans-serif}
@@ -10,55 +9,19 @@ h2{font-size:18px;margin:28px 0 6px}p,li{color:var(--ink)}.meta{color:var(--mute
 table{width:100%;border-collapse:collapse;font-size:14.5px;margin:8px 0}th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}th{background:var(--card)}
 .blank{background:#ffd16655;padding:0 4px;border-radius:4px}footer{border-top:1px solid var(--line);padding:18px;text-align:center;font-size:13px;color:var(--mute)}footer a{color:inherit}`;
 
-const shell = (title, desc, body, site) => `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const shell = (title, desc, body, site, extra = '') => `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - 우연톡</title><meta name="description" content="${desc}"><link rel="canonical" href="${site}">
-<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet"><style>${CSS}</style></head>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet"><style>${CSS}${extra}</style></head>
 <body><header><a href="/">우연톡</a></header><main>${body}</main>
 <footer><a href="/">우연톡</a> · <a href="/terms">이용약관</a> · <a href="/privacy">개인정보처리방침</a></footer></body></html>`;
 
-module.exports = function pages({ SITE_URL, OPERATOR, CONTACT, IV_ON }) {
+module.exports = function pages({ SITE_URL, OPERATOR, CONTACT, IV_ON, RC_ON = false, ADS_ON = false }) {
   const e = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const op = OPERATOR ? e(OPERATOR) : '<span class="blank">운영자 이름</span>';
   const mail = CONTACT ? e(CONTACT) : '<span class="blank">연락용 이메일</span>';
-
-  const terms = shell('이용약관', '우연톡 익명 1:1 랜덤채팅 서비스 이용약관', `
-<h1>이용약관</h1><p class="meta">시행일: ${EFFECTIVE}</p>
-<h2>제1조 (목적)</h2><p>이 약관은 ${op}(이하 "운영자")가 제공하는 익명 1:1 랜덤채팅 서비스 "우연톡"(이하 "서비스")의 이용 조건과 절차, 운영자와 이용자의 권리와 의무를 정합니다.</p>
-<h2>제2조 (이용 자격)</h2><p>서비스는 만 19세 이상(청소년보호법에 따라 그해 19세가 되는 사람 포함)만 이용할 수 있습니다. ${IV_ON ? '이용자는 휴대폰 본인인증으로 나이를 확인받아야 합니다.' : '이용자는 입장 전에 만 19세 이상임을 확인해야 하며, 운영자는 휴대폰 본인인증을 도입할 수 있습니다.'} 나이를 속여 이용한 경우 그 책임은 이용자에게 있습니다.</p>
-<h2>제3조 (서비스 내용)</h2><p>서비스는 접속 중인 이용자 두 사람을 무작위로 연결해 텍스트로 대화할 수 있게 합니다. 운영자는 서비스의 내용을 바꾸거나 중단할 수 있으며, 중요한 변경은 서비스 화면에 미리 알립니다.</p>
-<h2>제4조 (금지 행위)</h2><p>이용자는 다음 행위를 해서는 안 됩니다.</p>
-<ol><li>음란한 대화, 성적 수치심을 주는 표현, 성매매나 조건만남을 권유하거나 유인하는 행위</li><li>욕설, 괴롭힘, 협박, 혐오 표현</li><li>자신이나 다른 사람의 연락처, 메신저 아이디, 주소 등 개인정보를 주고받거나 요구하는 행위</li><li>광고, 스팸, 다른 서비스로 이용자를 유도하는 행위</li><li>음란한 사진, 다른 사람의 얼굴이나 몸이 나온 사진, 상대의 동의 없이 찍은 사진, 다른 사람의 권리를 침해하는 사진을 보내는 행위 (불법촬영물과 아동·청소년성착취물은 법에 따라 처벌되며, 운영자는 수사기관에 협조합니다)</li><li>미성년자의 이용 또는 미성년자를 대상으로 한 모든 부적절한 행위</li><li>서비스의 정상적인 운영을 방해하는 행위와 그 밖의 법령을 위반하는 행위</li></ol>
-<h2>제5조 (신고와 이용 제한)</h2><p>이용자는 금지 행위를 한 상대를 신고하거나 차단할 수 있습니다. 운영자는 신고 내용을 확인해 해당 이용자의 이용을 제한하거나 정지할 수 있으며, 범죄가 의심되는 경우 수사기관의 적법한 요청에 협조할 수 있습니다.</p>
-<h2>제6조 (대화 내용과 사진, 운영자 열람)</h2><p><b>안전한 운영을 위해 운영자는 이용자 사이의 대화 내용과 주고받은 사진을 열람할 수 있습니다.</b> 이 사실은 입장 화면에 안내되며, 이용자는 이에 동의한 뒤에만 서비스를 이용할 수 있습니다. 대화 글은 7일, 사진은 약 6시간 동안 보관된 뒤 자동으로 삭제됩니다. 사진은 대화하는 두 사람이 모두 '사진 주고받기'를 켜고 서로 몇 마디를 나눈 뒤부터 보낼 수 있으며, 받은 사진은 흐리게 표시되어 이용자가 눌러야 보입니다. 자세한 내용은 <a href="/privacy">개인정보처리방침</a>을 따릅니다.</p>
-<h2>제7조 (책임의 제한)</h2><p>서비스는 이용자 사이의 대화를 연결할 뿐이며, 이용자가 대화에서 주고받은 내용과 그로 인한 결과에 대해 운영자는 고의나 중대한 과실이 없는 한 책임을 지지 않습니다. 이용자는 대화 상대를 서비스 밖에서 만나거나 금전을 주고받지 않도록 주의해야 합니다.</p>
-<h2>제8조 (유료 서비스)</h2><p>운영자가 유료 기능을 제공하는 경우 그 내용, 가격, 환불 조건을 구매 화면에 따로 알립니다.</p>
-<h2>제9조 (약관의 변경)</h2><p>운영자는 관련 법령을 어기지 않는 범위에서 이 약관을 바꿀 수 있으며, 바뀐 약관은 시행 7일 전부터 서비스 화면에 알립니다. 이용자에게 불리한 변경은 30일 전부터 알립니다.</p>
-<h2>제10조 (문의)</h2><p>서비스 이용과 관련한 문의는 ${mail} 로 보내 주세요.</p>
-<p class="meta">부칙: 이 약관은 ${EFFECTIVE}부터 시행합니다.</p>`, SITE_URL + '/terms');
-
-  const privacy = shell('개인정보처리방침', '우연톡 익명 1:1 랜덤채팅 서비스 개인정보처리방침', `
-<h1>개인정보처리방침</h1><p class="meta">시행일: ${EFFECTIVE}</p>
-<p>${op}(이하 "운영자")는 "우연톡"(이하 "서비스") 이용자의 개인정보를 개인정보 보호법에 따라 처리합니다. 서비스는 회원가입이 없으며, 실명이나 연락처를 받지 않습니다.</p>
-<h2>1. 처리하는 개인정보와 목적</h2>
-<table><tr><th>항목</th><th>목적</th><th>보관 기간</th></tr>
-<tr><td>닉네임, 선택한 대화 주제</td><td>대화 상대에게 표시</td><td>접속이 끝나면 삭제</td></tr>
-<tr><td>브라우저 식별값(무작위 번호), 접속 IP</td><td>차단·신고 처리, 부정 이용 방지, 접속 통계</td><td>접속 중에만 사용. 신고 기록에 포함된 경우 신고 기록과 같음</td></tr>
-<tr><td>대화 내용(텍스트)</td><td>대화 전달, 안전한 운영을 위한 운영자 열람</td><td>최대 7일 보관 후 자동 삭제</td></tr>
-<tr><td>주고받은 사진</td><td>대화 상대에게 전달, 안전한 운영을 위한 운영자 열람</td><td>서버 메모리에 약 6시간 보관 후 자동 삭제(디스크에 저장하지 않음). 보내기 전에 이용자의 기기에서 크기를 줄이며 촬영 위치 등 사진 속 정보(EXIF)를 지움</td></tr>
-<tr><td>신고된 대화의 최근 20개 메시지, 신고 사유, 양쪽의 닉네임·식별값·IP</td><td>신고 처리, 이용 제한, 수사기관의 적법한 요청 대응</td><td>최근 신고 1,000건까지 보관하며, 오래된 것부터 삭제</td></tr>
-<tr><td>매너 평가(좋았어요/별로였어요 횟수)</td><td>대화 상대에게 매너 점수 표시</td><td>마지막 평가 후 180일</td></tr>
-${IV_ON ? '<tr><td>휴대폰 본인인증 결과 중 연계정보(CI)를 암호화한 값, 생년도</td><td>만 19세 이상 확인, 이용정지 대상 재가입 방지</td><td>이름·생년월일·전화번호는 저장하지 않음. 암호화 값은 이용권 유효기간(30일)과 이용정지 기록에만 사용</td></tr>' : ''}
-</table>
-<h2>2. 개인정보의 제3자 제공</h2><p>운영자는 이용자의 개인정보를 제3자에게 제공하지 않습니다. 다만 법령에 따라 수사기관이 적법한 절차로 요청하는 경우에는 예외로 합니다.</p>
-<h2>3. 처리 위탁</h2>
-<table><tr><th>받는 곳</th><th>맡기는 일</th></tr><tr><td>Render Services, Inc. (미국, 서버는 싱가포르)</td><td>서비스 서버와 저장소 운영</td></tr>
-${IV_ON ? '<tr><td>(주)포트원 및 본인확인기관</td><td>휴대폰 본인인증</td></tr>' : ''}</table>
-<h2>4. 이용자의 권리</h2><p>이용자는 자신의 개인정보에 대해 열람, 정정, 삭제, 처리정지를 요구할 수 있습니다. 서비스는 회원 계정이 없으므로, 요청 시 본인임을 확인할 수 있는 정보(접속 일시, 닉네임 등)를 함께 알려 주세요.</p>
-<h2>5. 쿠키와 브라우저 저장소</h2><p>서비스는 브라우저 저장소에 무작위 식별값${IV_ON ? '과 본인인증 이용권' : ''}을 저장합니다. 브라우저 설정에서 사이트 데이터를 지우면 삭제됩니다. ${'광고가 표시되는 경우 광고 제공자(구글)가 쿠키를 사용할 수 있습니다.'}</p>
-<h2>6. 안전성 확보 조치</h2><p>모든 통신은 HTTPS로 암호화되며, 운영자 화면은 비밀번호로 보호됩니다. 대화 내용은 원칙적으로 저장하지 않습니다.</p>
-<h2>7. 개인정보 보호책임자</h2><p>이름: ${op}<br>연락처: ${mail}</p>
-<p class="meta">이 방침은 ${EFFECTIVE}부터 시행합니다.</p>`, SITE_URL + '/privacy');
-
+  const { termsBody, privacyBody, DOC_CSS } = require('./legal')({ e, op, mail, IV_ON, RC_ON, ADS_ON, SITE_URL });
+  const terms = shell('이용약관', '우연톡 익명 1:1 랜덤채팅 서비스 이용약관', termsBody, SITE_URL + '/terms', DOC_CSS);
+  const privacy = shell('개인정보처리방침', '우연톡 익명 1:1 랜덤채팅 서비스 개인정보처리방침', privacyBody, SITE_URL + '/privacy', DOC_CSS);
   return { terms, privacy };
 };
 

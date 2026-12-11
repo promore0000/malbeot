@@ -21,7 +21,7 @@ const INDEX = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf
   .replace('%%VERIFY%%', VERIFY ? `<meta name="google-site-verification" content="${VERIFY}">` : '')
   .replace('%%ADS_HEAD%%', ADS_ON ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${AD_CLIENT}" crossorigin="anonymous"></script>` : '')
   .replace('%%AD_SLOT%%', ADS_ON ? `<div class="ad"><ins class="adsbygoogle" style="display:block" data-ad-client="${AD_CLIENT}" data-ad-slot="${AD_SLOT}" data-ad-format="auto" data-full-width-responsive="true"></ins><script>(adsbygoogle=window.adsbygoogle||[]).push({});</script></div>` : '');
-const PAGES = require('./pages')({ SITE_URL, OPERATOR: process.env.OPERATOR_NAME || '', CONTACT: process.env.OPERATOR_EMAIL || '', IV_ON: !!(process.env.PORTONE_STORE_ID && process.env.PORTONE_CHANNEL_KEY && process.env.PORTONE_API_SECRET) });
+const PAGES = require('./pages')({ SITE_URL, OPERATOR: process.env.OPERATOR_NAME || '', CONTACT: process.env.OPERATOR_EMAIL || '', IV_ON: !!(process.env.PORTONE_STORE_ID && process.env.PORTONE_CHANNEL_KEY && process.env.PORTONE_API_SECRET), RC_ON: !!(process.env.RECAPTCHA_SITE_KEY && process.env.RECAPTCHA_SECRET), ADS_ON });
 const ROBOTS = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\nDisallow: /events\n\nSitemap: ${SITE_URL}/sitemap.xml\n`;
 const SITEMAP = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${SITE_URL}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n  <url><loc>${SITE_URL}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n  <url><loc>${SITE_URL}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>\n</urlset>\n`;
 const store = createStore(process.env.KV_URL || '');
@@ -81,6 +81,25 @@ async function checkIdentity(id) {
   if (!key) return { error: 'no_ci' };
   const uid = crypto.createHmac('sha256', TOKEN_SECRET + ':uid').update(key).digest('hex').slice(0, 32);
   return { uid };
+}
+
+// 프로필: 연령대·성별 (만 19세 이상만 이용하므로 19~24세부터)
+const AGES = ['19~24세', '25~34세', '35~44세', '45세 이상'];
+const GENDERS = ['남성', '여성'];
+// 로봇 확인(구글 reCAPTCHA v2). 두 값을 넣으면 켜짐
+const RC_SITE = process.env.RECAPTCHA_SITE_KEY || '';
+const RC_SECRET = process.env.RECAPTCHA_SECRET || '';
+const RC_ON = !!(RC_SITE && RC_SECRET);
+async function checkCaptcha(token, ip) {
+  if (typeof token !== 'string' || !token || token.length > 4000) return false;
+  try {
+    const r = await fetch('https://www.google.com/recaptcha/api/siteverify', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ secret: RC_SECRET, response: token, remoteip: ip || '' }),
+    });
+    const d = await r.json();
+    return d.success === true;
+  } catch (e) { return false; }
 }
 
 const TAGS = ['아무 얘기', '음악', '게임', '고민 상담', '영화·드라마', '공부·일'];
@@ -191,10 +210,10 @@ function match() {
     a.rateFor = b.rateFor = null;
     a.photoOn = b.photoOn = false; a.photos = b.photos = 0; a.lastPhoto = b.lastPhoto = 0;
     store.count(today(), 'matches');
-    if (MON_ON) convos.set(pairId, { id: pairId, a: { cid: a.cid, nick: a.nick }, b: { cid: b.cid, nick: b.nick }, tag: a.tag, at: Date.now(), msgs: [], ended: false });
+    if (MON_ON) convos.set(pairId, { id: pairId, a: { cid: a.cid, nick: a.nick, gender: a.gender, age: a.age }, b: { cid: b.cid, nick: b.nick, gender: b.gender, age: b.age }, tag: a.tag, at: Date.now(), msgs: [], ended: false });
     Promise.all([store.manner(a.cid), store.manner(b.cid)]).then(([ma, mb]) => {
-      send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb });
-      send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma });
+      send(a, 'matched', { nick: b.nick, tag: b.tag, manner: mb, gender: b.gender, age: b.age });
+      send(b, 'matched', { nick: a.nick, tag: a.tag, manner: ma, gender: a.gender, age: a.age });
     });
   }
 }
@@ -310,7 +329,8 @@ const server = http.createServer(async (req, res) => {
 
   // 본인인증 설정 (브라우저에 공개해도 되는 값만)
   if (req.method === 'GET' && url.pathname === '/config') {
-    return json(res, 200, IV_ON ? { iv: true, storeId: PO_STORE, channelKey: PO_CHANNEL } : { iv: false });
+    const base = IV_ON ? { iv: true, storeId: PO_STORE, channelKey: PO_CHANNEL } : { iv: false };
+    return json(res, 200, { ...base, recaptcha: RC_ON ? RC_SITE : '', ages: AGES, genders: GENDERS });
   }
 
   // 운영자: 전송된 사진 원본 보기 (메모리에 남아 있는 동안)
@@ -421,13 +441,27 @@ const server = http.createServer(async (req, res) => {
     const left = await store.tempBanLeft(u.cid);
     if (left > 0) return json(res, 403, { error: 'suspended', hours: Math.ceil(left / 3600) });
     if (IV_ON ? !u.verified : body.adult !== true) return json(res, 400, { error: 'adult' });
+    if (body.terms !== true) return json(res, 400, { error: 'terms' });
+    // 로봇 확인: 접속마다 한 번
+    if (RC_ON && !u.human) {
+      if (!(await checkCaptcha(body.captcha, u.ip))) return json(res, 400, { error: 'captcha' });
+      u.human = true;
+    }
+    // 프로필: 처음 정한 값을 30일 동안 고정
+    let prof = await store.getProfile(u.cid);
+    if (!prof || !AGES.includes(prof.age) || !GENDERS.includes(prof.gender)) {
+      if (!AGES.includes(body.age) || !GENDERS.includes(body.gender)) return json(res, 400, { error: 'profile' });
+      prof = { age: body.age, gender: body.gender, at: Date.now() };
+      await store.setProfile(u.cid, prof);
+    }
+    u.age = prof.age; u.gender = prof.gender;
     endChat(u, '상대가 대화를 끝냈어요.');
     u.nick = clean(body.nick).slice(0, 12) || '익명';
     u.tag = TAGS.includes(body.tag) ? body.tag : TAGS[0];
     u.state = 'wait';
     unqueue(u.sid); queue.push(u.sid);
     match(); stats();
-    return json(res, 200, { ok: true });
+    return json(res, 200, { ok: true, profile: { age: u.age, gender: u.gender } });
   }
   if (act === 'cancel') { unqueue(u.sid); u.state = 'idle'; return json(res, 200, { ok: true }); }
   if (act === 'leave') { endChat(u, '상대가 대화를 끝냈어요.'); return json(res, 200, { ok: true }); }
